@@ -45,7 +45,6 @@ const german: Record<string, string> = {
   "The game list can't be loaded": "Die Spieleliste lässt sich nicht laden",
   "The plugin's background service doesn't answer.": "Der Hintergrunddienst des Plugins antwortet nicht.",
   "Instead came": "Stattdessen kam",
-  "With many games this takes a few minutes.": "Bei vielen Spielen dauert das einige Minuten.",
   "No Windows games found in Lutris.": "Keine Windows-Spiele in Lutris gefunden.",
   "Check now": "Jetzt prüfen",
 };

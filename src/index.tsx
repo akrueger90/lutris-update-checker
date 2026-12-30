@@ -192,7 +192,7 @@ function Panel() {
     label = t("Loading games…");
   } else if (data.checking) {
     label = total ? `${t("Checking…")} ${done + 1}/${total}` : t("Checking…");
-    hint = `${name ? `${name}. ` : ""}${t("With many games this takes a few minutes.")}`;
+    hint = name ?? "";
   } else if (data.error) {
     hint = `${t("Not all games could be checked. The plugin tries again later")}: ${data.error}`;
   } else if (!data.games.length) {
