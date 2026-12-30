@@ -31,7 +31,7 @@ class RateLimited(StoreError):
 def fetch(url: str) -> Any:
     # Decky brings its own Python, which doesn't find SteamOS' certificates by itself
     cafile = next((p for p in ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem") if os.path.exists(p)), None)
-    request = urllib.request.Request(url, headers={"User-Agent": "lutris-update-checker"})
+    request = urllib.request.Request(url, headers={"User-Agent": "otterdated"})
     try:
         context = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or cafile)
         with urllib.request.urlopen(request, timeout=20, context=context) as response:

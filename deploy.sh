@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Copy only the Decky plugin files into deploy/LutrisUpdateChecker so you can
+# Copy only the Decky plugin files into deploy/Otterdated so you can
 # copy that folder to your Decky plugins directory (e.g. ~/homebrew/plugins/).
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT_DIR="$SCRIPT_DIR/deploy/LutrisUpdateChecker"
+OUT_DIR="$SCRIPT_DIR/deploy/Otterdated"
 
 echo "Building frontend..."
 cd "$SCRIPT_DIR"
 npm run build
 
-echo "Preparing deploy/LutrisUpdateChecker..."
+echo "Preparing deploy/Otterdated..."
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/dist"
 

@@ -442,6 +442,21 @@ def test_damaged_state_is_kept_aside(tmp_path, serve):
     assert (tmp_path / "s" / "games.broken").read_text() == '{"games": '
 
 
+def test_takes_over_the_data_from_before_the_new_name(tmp_path, serve):
+    (tmp_path / "LutrisUpdateChecker").mkdir()
+    old = tmp_path / "LutrisUpdateChecker" / "games.json"
+    old.write_text(json.dumps({"games": {"native:1": {"ignored": True}}, "last_check": 5, "news": []}))
+
+    async def ignored(service):
+        assert service._entry("native:1")["ignored"]
+        await service.set_ignored("native:1", False)
+
+    async def changed(service):
+        assert not service._entry("native:1")["ignored"]
+    serve([], Web(), ignored)
+    serve([], Web(), changed)
+
+
 def test_state_of_older_versions_can_be_read(tmp_path, serve):
     (tmp_path / "s").mkdir()
     (tmp_path / "s" / "games.json").write_text(json.dumps({

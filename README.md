@@ -1,4 +1,6 @@
-# Lutris Update Checker
+# Otterdated
+
+<img src="assets/icon.png" width="128" height="128" alt="Ein Otter im Wasser mit einem Update-Pfeil">
 
 Ein Decky-Plugin, das in Steam Bescheid gibt, wenn es für Windows-Spiele aus Lutris ein Update oder einen neuen DLC gibt. Es liest nur. Updates installierst du selbst.
 
@@ -10,8 +12,10 @@ Ein Decky-Plugin, das in Steam Bescheid gibt, wenn es für Windows-Spiele aus Lu
 2. Unter **Entwickler** bei **Plugin von URL installieren** diese Adresse eingeben. Sie führt immer zur neuesten Testversion:
 
    ```
-   github.com/akrueger90/lutris-update-checker/releases/download/test/LutrisUpdateChecker.zip
+   github.com/akrueger90/lutris-update-checker/releases/download/test/Otterdated.zip
    ```
+
+Vorher hieß das Plugin „Lutris Update Checker“. Beim ersten Start übernimmt Otterdated dessen Einstellungen.
 
 Aktualisieren: ganz unten im Plugin auf **Plugin aktualisieren** drücken.
 

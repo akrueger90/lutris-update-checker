@@ -1,19 +1,19 @@
 import { ButtonItem, ConfirmModal, DropdownItem, PanelSection, PanelSectionRow, TextField, showModal, staticClasses } from "@decky/ui";
 import { addEventListener, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaBell } from "react-icons/fa";
 import { name as PLUGIN_NAME } from "../plugin.json";
 import {
   confirmCurrent, errorText, getNews, getOverview, newsShown, searchSteam, setIgnored, setSteamId, startCheck,
   type Game, type Overview,
 } from "./backend";
 import { locale, t } from "./i18n";
+import { OtterIcon } from "./OtterIcon";
 import { PluginUpdate } from "./PluginUpdate";
 
 const date = (seconds?: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString(locale()) : "?");
 
 function toast(title: string, body: string) {
-  toaster.toast({ title, body, icon: <FaBell />, duration: 8000 });
+  toaster.toast({ title, body, icon: <OtterIcon />, duration: 8000 });
 }
 
 const logError = (e: unknown) => console.error(PLUGIN_NAME, e);
@@ -237,9 +237,9 @@ export default definePlugin(() => {
   onChecked(); // what was found while Steam's interface wasn't running
   return {
     name: PLUGIN_NAME,
-    titleView: <div className={staticClasses.Title}>{PLUGIN_NAME}</div>,
+    titleView: <div className={staticClasses.Title}>Otterdated</div>,
     content: <Panel />,
-    icon: <FaBell />,
+    icon: <OtterIcon />,
     onDismount: () => removeEventListener("check_finished", onChecked),
   };
 });
