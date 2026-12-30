@@ -1,19 +1,11 @@
-"""Decides whether a game has an update or a new DLC.
-
-What is known about a game is kept in an entry:
-  steam_id     the game on Steam, None as long as it isn't certain
-  candidates   what the search found, for the user to choose from
-  ignored      the user doesn't want this game checked
-  confirmed    the build the user has said is the installed one
-  known_dlcs   DLCs that were there already, or that the user was told about
-  told_build   the build the user was told about
-  result       the last answer, see check()
-"""
+"""Decides whether a game has an update or a new DLC."""
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple, TypedDict
 
 import game_files
-from stores import Gog, RateLimited, Steam, StoreError, normal
+from game_files import Files
+from lutris_library import Game
+from stores import Dlc, Gog, RateLimited, Steam, StoreError, normal
 
 # Files are often packed some time before Steam publishes them
 GRACE = 2 * 86400
@@ -21,22 +13,67 @@ GRACE = 2 * 86400
 OLD_PROGRAM = 60 * 86400
 
 
+class Result(TypedDict, total=False):
+    """The last answer about a game. The panel shows it."""
+    status: str  # "update", "maybe", "current" or "unknown"
+    source: Optional[str]  # "steam", "gog", or None if the game wasn't found
+    checked: int
+    installed: Optional[str]
+    files_date: int
+    build: Optional[str]
+    latest: Optional[str]
+    latest_date: Optional[int]
+    notes: Optional[Dict[str, Any]]
+    steam_name: Optional[str]
+    dlcs: List[str]  # the ones that aren't installed, only known for GOG
+    dlc_count: int
+    dlc_problem: str
+
+
+class Entry(TypedDict, total=False):
+    """What is known about a game."""
+    name: str  # in Lutris, to notice when its number belongs to another game
+    exe: str
+    steam_id: Optional[int]  # None as long as it isn't certain
+    candidates: List[Dict[str, Any]]  # what the search found, for the user to choose from
+    ignored: bool  # the user doesn't want this game checked
+    confirmed: str  # the build the user has said is the installed one
+    seen: Dict[str, int]  # the build that was the newest one when these files were first checked
+    known_dlcs: Dict[str, List[str]]  # released DLCs that were there already, or that the user was told about
+    told_build: str  # the build the user was told about
+    problem: str  # why the last check failed
+    result: Result
+
+
+class News(TypedDict, total=False):
+    id: str
+    key: str
+    name: str
+    kind: str  # "update" or "dlc"
+    text: str
+
+
 def match_steam(name: str, found: List[Dict[str, Any]]) -> Optional[int]:
     """The search result with the same title, if there is exactly one."""
-    same = [f["id"] for f in found if normal(f["name"]) == normal(name)]
+    title = normal(name)
+    same = [f["id"] for f in found if title and normal(f["name"]) == title]
     return same[0] if len(same) == 1 else None
 
 
-def judge(files: Dict[str, Any], build: Dict[str, Any], confirmed: Optional[str], now: float) -> str:
+def judge(files: Files, build: Dict[str, Any], entry: Entry, now: float) -> str:
     """"update", "maybe" or "current" for a game compared by date.
 
     If every file is older than Steam's build, a newer one is out for certain.
     The other way round proves less: files can get the date of the installation,
-    so an old version installed recently looks new. The date inside of the .exe
-    helps there, but an update doesn't have to change the .exe.
+    so an old version installed recently looks new. Two things help there. A build
+    that came out while the files stayed the same is newer than them. And the
+    date inside of the .exe may be old, but an update doesn't have to change the .exe.
     """
-    if build["id"] == confirmed:
+    if build["id"] == entry.get("confirmed"):
         return "current"
+    seen = entry.get("seen")
+    if seen and seen["files_date"] == files["files_date"] and build["date"] > seen["build_date"]:
+        return "update"
     if build["date"] > files["files_date"] + GRACE:
         return "update"
     built = files["built"] or 0
@@ -46,43 +83,32 @@ def judge(files: Dict[str, Any], build: Dict[str, Any], confirmed: Optional[str]
     return "current"
 
 
-def check(game: Dict[str, str], entry: Dict[str, Any], steam: Steam, gog: Gog,
-          now: Optional[float] = None) -> List[Dict[str, Any]]:
-    """Look up one game, update its entry, and return what to tell the user."""
+def check(game: Game, entry: Entry, steam: Steam, gog: Gog, now: Optional[float] = None) -> List[News]:
+    """Look up one game, update its entry, and return what to tell the user.
+
+    Raises OSError if the game's files can't be reached, and StoreError if a store doesn't answer.
+    The entry may be half updated then, so give it a copy.
+    """
     now = now or time.time()
-    try:
-        files = game_files.inspect(game["exe"], game["prefix"])
-    except OSError:
-        # For example because its drive isn't connected. Keep the last answer.
-        return []
-    result: Dict[str, Any] = {
+    files = game_files.inspect(game["exe"], game["prefix"])
+    before = entry.get("result") or {}
+    result: Result = {
         "installed": None if files["version_is_engine"] else files["version"],
         "files_date": files["files_date"], "checked": int(now),
     }
-    news = None
-    if files["gog_id"] and files["gog_build"]:
-        try:
-            news = _check_gog(files, entry, result, gog)
-        except RateLimited:
-            raise
-        except StoreError:
-            pass  # Steam can still answer
-    if news is None:
-        news = _check_steam(game, files, entry, result, steam, now)
+    dlcs = _ask_gog(files, entry, result, gog) or _ask_steam(game, files, entry, result, steam, now)
+    if before.get("status") == "update" and before.get("source") != result["source"]:
+        entry["told_build"] = result.get("build") or ""  # the same update, seen by another store
     entry["result"] = result
+    news = _update_news(entry, result) + _dlc_news(entry, result["source"], *dlcs)
     return [{"key": game["key"], "name": game["name"], **n} for n in news]
 
 
-def _new_dlcs(entry: Dict[str, Any], store: str, ids: List[str]) -> List[str]:
-    """DLCs that weren't there before. The first look only remembers them."""
-    known = entry.setdefault("known_dlcs", {})
-    if store not in known:
-        known[store] = list(ids)
-        return []
-    return [i for i in ids if i not in known[store]]
+# The DLCs of a game, and the ids of the ones that are installed. None for the DLCs if nobody knows them.
+Dlcs = Tuple[Optional[List[Dlc]], Set[str]]
 
 
-def _tell_update(entry: Dict[str, Any], result: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _update_news(entry: Entry, result: Result) -> List[News]:
     if result["status"] != "update" or entry.get("told_build") == result["build"]:
         return []
     entry["told_build"] = result["build"]
@@ -92,9 +118,33 @@ def _tell_update(entry: Dict[str, Any], result: Dict[str, Any]) -> List[Dict[str
     return [{"kind": "update", "text": result["latest"] or (notes["title"] if notes else "")}]
 
 
-def _check_gog(files: Dict[str, Any], entry: Dict[str, Any], result: Dict[str, Any],
-               gog: Gog) -> Optional[List[Dict[str, Any]]]:
-    builds = gog.builds(files["gog_id"])
+def _dlc_news(entry: Entry, store: Optional[str], dlcs: Optional[List[Dlc]], installed: Set[str]) -> List[News]:
+    """DLCs that came out since the last look. The first look only remembers them."""
+    if store is None or dlcs is None:
+        return []
+    known_dlcs = entry.setdefault("known_dlcs", {})
+    first = store not in known_dlcs
+    # An announced DLC is told about once it is out
+    known = set(known_dlcs.get(store, [])) - {d["id"] for d in dlcs if not d["released"]}
+    out = [d for d in dlcs if d["released"]]
+    known_dlcs[store] = sorted(known | {d["id"] for d in out})
+    if first:
+        return []
+    return [{"kind": "dlc", "text": d["name"]} for d in out if d["id"] not in known | installed]
+
+
+def _ask_gog(files: Files, entry: Entry, result: Result, gog: Gog) -> Optional[Dlcs]:
+    """Fill in the result. None if GOG can't say anything about this game."""
+    product = files["gog_id"]
+    if not product or not files["gog_build"]:
+        return None
+    try:
+        builds = gog.builds(product)
+    except StoreError as e:
+        # Steam can still answer, but not in turns with GOG
+        if isinstance(e, RateLimited) or (entry.get("result") or {}).get("source") == "gog":
+            raise
+        return None
     installed = next((b for b in builds if b["id"] == files["gog_build"]), None)
     if not installed:
         return None
@@ -102,46 +152,49 @@ def _check_gog(files: Dict[str, Any], entry: Dict[str, Any], result: Dict[str, A
     result.update(source="gog", build=newest["id"], latest=newest["version"], latest_date=newest["date"],
                   installed=installed["version"] or result["installed"],
                   status="update" if newest["date"] > installed["date"] else "current")
-    dlcs = gog.dlcs(files["gog_id"])
-    result["dlcs"] = [d["name"] for d in dlcs if d["id"] not in files["gog_dlcs"]]
-    news = _tell_update(entry, result)
-    new = _new_dlcs(entry, "gog", [d["id"] for d in dlcs])
-    entry["known_dlcs"]["gog"] += new
-    return news + [{"kind": "dlc", "text": d["name"]} for d in dlcs
-                   if d["id"] in new and d["id"] not in files["gog_dlcs"]]
+    owned = set(files["gog_dlcs"])
+    try:
+        dlcs = gog.dlcs(product)
+    except RateLimited:
+        raise
+    except StoreError as e:
+        result["dlc_problem"] = str(e)
+        return None, owned
+    result["dlcs"] = [d["name"] for d in dlcs if d["released"] and d["id"] not in owned]
+    return dlcs, owned
 
 
-def _check_steam(game: Dict[str, str], files: Dict[str, Any], entry: Dict[str, Any], result: Dict[str, Any],
-                 steam: Steam, now: float) -> List[Dict[str, Any]]:
+def _ask_steam(game: Game, files: Files, entry: Entry, result: Result, steam: Steam, now: float) -> Dlcs:
+    """Fill in the result."""
     if not entry.get("steam_id"):
         entry["steam_id"] = files["steam_id"]
     if not entry["steam_id"]:
         found = steam.search(game["name"])
         entry["steam_id"] = match_steam(game["name"], found)
-        entry["candidates"] = found[:8]
+        entry["candidates"] = found
     appid = entry["steam_id"]
     if not appid:
         result.update(source=None, status="unknown")
-        return []
+        return None, set()
+    result.update(source="steam", status="unknown", build=None, latest=None, latest_date=None)
     build = steam.build(appid)
-    details = steam.details(appid) or {}
-    notes = steam.patch_notes(appid)
     if build:
-        status = judge(files, build, entry.get("confirmed"), now)
-        result.update(build=build["id"], latest_date=build["date"], status=status)
-    else:
-        result.update(build=None, latest_date=None, status="unknown")
-    result.update(source="steam", steam_name=details.get("name"), latest=None, notes=notes,
-                  dlc_count=len(details.get("dlc") or []))
-    news = _tell_update(entry, result)
-    if "dlc" in details or details:
-        known_before = "steam" in entry.get("known_dlcs", {})
-        for dlc in _new_dlcs(entry, "steam", [str(d) for d in details.get("dlc") or []]):
-            info = steam.details(int(dlc)) or {}
-            # An announced DLC is told about once it is out
-            if not info or (info.get("release_date") or {}).get("coming_soon"):
-                continue
-            entry["known_dlcs"]["steam"].append(dlc)
-            if known_before and info.get("type") == "dlc":
-                news.append({"kind": "dlc", "text": info["name"]})
-    return news
+        result.update(build=build["id"], latest_date=build["date"], status=judge(files, build, entry, now))
+        if (entry.get("seen") or {}).get("files_date") != files["files_date"]:
+            entry["seen"] = {"files_date": files["files_date"], "build_date": build["date"]}
+    try:
+        result["notes"] = steam.patch_notes(appid)
+    except StoreError:
+        pass  # only an extra
+    try:
+        details = steam.details(appid)
+        result["steam_name"] = details.get("name")
+        dlcs = steam.dlcs(details)
+    except RateLimited:
+        raise
+    except StoreError as e:
+        result["dlc_problem"] = str(e)
+        return None, set()
+    if dlcs is not None:
+        result["dlc_count"] = sum(d["released"] for d in dlcs)
+    return dlcs, set()

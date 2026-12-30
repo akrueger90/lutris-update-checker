@@ -6,7 +6,9 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import types
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -70,10 +72,13 @@ class Web:
     def __init__(self, build_age=10, dlcs=(), build="100"):
         self.build_age, self.dlcs, self.build, self.calls = build_age, list(dlcs), build, []
         self.search = [{"type": "app", "id": 7, "name": "Quest™"}, {"type": "app", "id": 8, "name": "Quest 2"}]
-        self.soon = set()
+        self.soon, self.music = set(), set()
+        self.down = ""  # a part of the addresses that don't work
 
     def __call__(self, url):
         self.calls.append(url)
+        if self.down and self.down in url:
+            raise stores.StoreError("HTTP 500")
         if "storesearch" in url:
             return {"items": self.search}
         if "steamcmd" in url:
@@ -84,9 +89,12 @@ class Web:
         if "appids=7&" in url:
             return {"7": {"success": True, "data": {"name": "Quest", "type": "game", "dlc": self.dlcs}}}
         if "appdetails" in url:
-            appid = url.split("appids=")[1].split("&")[0]
-            return {appid: {"success": True, "data": {"name": f"DLC {appid}", "type": "dlc",
-                                                      "release_date": {"coming_soon": int(appid) in self.soon}}}}
+            return {url.split("appids=")[1].split("&")[0]: {"success": False}}
+        if "GetItems" in url:
+            ids = [i["appid"] for i in json.loads(urllib.parse.unquote(url.split("input_json=")[1]))["ids"]]
+            return {"response": {"store_items": [
+                {"id": i, "success": 1, "type": 11 if i in self.music else 4, "name": f"DLC {i}",
+                 "release": {"is_coming_soon": True} if i in self.soon else {}} for i in ids]}}
         if "content-system" in url:
             return {"items": [
                 {"build_id": "b2", "version_name": "1.3", "date_published": "2026-05-02T10:00:00+0000", "public": True, "branch": None},
@@ -143,7 +151,7 @@ def test_confirmed_build_is_current_until_the_next(add):
 def test_new_dlc_only_after_first_look_and_release(add):
     game, entry, web = add(age=5), {}, Web(dlcs=[11])
     assert check(game, entry, web) == []
-    web.dlcs, web.soon = [11, 12, 13], {13}
+    web.dlcs, web.soon, web.music = [11, 12, 13, 14], {13}, {14}
     assert [n["text"] for n in check(game, entry, web)] == ["DLC 12"]
     web.soon = set()
     assert [n["text"] for n in check(game, entry, web)] == ["DLC 13"]
@@ -175,10 +183,22 @@ def test_gog_compares_builds(add):
     assert entry["result"]["installed"] == "1.2" and entry["result"]["dlcs"] == ["Missing"]
 
 
-def test_missing_drive_keeps_last_answer(add):
+def test_missing_drive_keeps_last_answer(add, serve):
     game, entry = add(), {"result": {"status": "update"}}
     os.unlink(game["exe"])
-    assert check(game, entry, Web()) == [] and entry["result"] == {"status": "update"}
+    with pytest.raises(OSError):
+        check(game, entry, Web())
+
+    async def go(service):
+        service._state["games"]["native:1"] = entry
+        await service.check_all()
+        shown = (await service.get_overview())["games"][0]
+        assert shown["result"] == {"status": "update"} and shown["problem"] == update_service.NO_FILES
+        add()
+        await service._check_what_is_due()  # the drive is back
+        shown = (await service.get_overview())["games"][0]
+        assert "problem" not in shown and shown["result"]["source"] == "steam"
+    serve([game], Web(), go)
 
 
 def test_unreal_layout_uses_whole_folder(add, tmp_path):
@@ -218,7 +238,7 @@ def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
         assert len(await again.get_news()) == 1
         await again.news_shown([n["id"] for n in await again.get_news()])
         assert await again.get_news() == []
-        await again.confirm_current("native:1")
+        await again.confirm_current("native:1", "100")
         assert (await again.get_overview())["games"][0]["result"]["status"] == "current"
         await again.stop()
     asyncio.run(go())
@@ -236,12 +256,201 @@ def test_patch_notes_without_the_tag_and_no_previews():
 def test_steam_answers_when_gog_fails(add):
     game, entry, web = add(), {}, Web()
     (Path(game["exe"]).parent / "goggame-20.info").write_text(json.dumps({"gameId": "20", "buildId": "b1"}))
+    web.down = "gog.com"
+    assert len(check(game, entry, web)) == 1 and entry["result"]["source"] == "steam"
+    web.down = ""
+    assert check(game, entry, web) == [] and entry["result"]["source"] == "gog"  # it's the same update
+    web.down = "content-system"
+    with pytest.raises(stores.StoreError):  # GOG knows the game, so its last answer stays
+        check(game, entry, web)
 
-    def get(url):
-        if "gog.com" in url:
-            raise stores.StoreError("HTTP 500")
+
+def test_gog_result_counts_without_its_dlcs(add):
+    game, entry, web = add(age=1), {}, Web()
+    (Path(game["exe"]).parent / "goggame-20.info").write_text(json.dumps({"gameId": "20", "buildId": "b1"}))
+    web.down = "api.gog.com"
+    assert [n["kind"] for n in check(game, entry, web)] == ["update"]
+    assert entry["result"]["source"] == "gog" and entry["result"]["dlc_problem"]
+
+
+def test_dlc_announced_before_the_first_look_is_told_when_it_is_out(add):
+    game, entry, web = add(age=5), {}, Web(dlcs=[11])
+    web.soon = {11}
+    assert check(game, entry, web) == []
+    web.soon = set()
+    assert [n["text"] for n in check(game, entry, web)] == ["DLC 11"]
+
+
+def test_older_versions_remembered_announced_dlcs_as_known(add):
+    game, entry, web = add(age=5), {"known_dlcs": {"steam": ["11"]}}, Web(dlcs=[11])
+    web.soon = {11}
+    check(game, entry, web)
+    web.soon = set()
+    assert len(check(game, entry, web)) == 1
+
+
+@pytest.mark.parametrize("down", ["GetItems", "appdetails", "GetNews"])
+def test_failing_extras_dont_lose_the_update(add, down):
+    game, entry, web = add(), {}, Web(dlcs=[11])
+    web.down = down
+    assert [n["kind"] for n in check(game, entry, web)] == ["update"]
+    web.down = ""
+    assert check(game, entry, web) == []
+
+
+def test_build_published_right_after_the_installation_is_an_update(add):
+    """By date alone it would be close enough to pass as the installed one."""
+    game, entry, web = add(age=10, built=NOW - 12 * DAY), {}, Web(build_age=11)
+    assert check(game, entry, web) == [] and entry["result"]["status"] == "current"
+    web.build, web.build_age = "101", 9
+    assert [n["kind"] for n in check(game, entry, web)] == ["update"]
+    entry["confirmed"] = "101"
+    check(game, entry, web)
+    assert entry["result"]["status"] == "current"
+
+
+def test_too_many_questions_are_noticed():
+    with pytest.raises(stores.RateLimited):
+        stores.Steam(lambda _: None).details(7)
+
+
+@pytest.fixture
+def serve(tmp_path, monkeypatch):
+    """Runs a coroutine function with a service that has these games and stores."""
+    def run(games, web, work):
+        decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
+        monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
+        monkeypatch.setattr(update_service, "Gog", lambda: stores.Gog(web))
+        monkeypatch.setattr(update_service, "PAUSE", 0)
+        monkeypatch.setattr(update_service.Service, "_games", staticmethod(lambda: list(games)))
+
+        async def go():
+            service = update_service.Service()
+            await service.start()
+            try:
+                await work(service)
+            finally:
+                await service.stop()
+        asyncio.run(go())
+    return run
+
+
+async def finished(service):
+    while service._checks:
+        await asyncio.sleep(0.01)
+
+
+def test_users_choice_during_a_check_wins(add, serve):
+    web, started, go_on = Web(), threading.Event(), threading.Event()
+
+    def slow(url):
+        started.set()
+        assert go_on.wait(5)
         return web(url)
-    assert len(check(game, entry, get)) == 1 and entry["result"]["source"] == "steam"
+
+    async def go(service):
+        await service.start_check()
+        await asyncio.to_thread(started.wait, 5)
+        await service.confirm_current("native:1", "100")
+        go_on.set()
+        await finished(service)
+        assert (await service.get_overview())["games"][0]["result"]["status"] == "current"
+        assert await service.get_news() == []
+
+        started.clear(), go_on.clear()
+        service._entry("native:1")["steam_id"] = 8
+        await service.start_check()
+        await asyncio.to_thread(started.wait, 5)
+        await service.set_steam_id("native:1", 7)
+        await service.set_steam_id("native:1", 7)  # the panel asks twice if the answer got lost
+        assert len(service._checks) == 2
+        go_on.set()
+        await finished(service)
+        assert (await service.get_overview())["games"][0]["result"]["status"] == "update"
+
+        await service.set_ignored("native:1", True)
+        assert await service.get_news() == []
+    serve([add()], slow, go)
+
+
+def test_one_failing_game_doesnt_stop_the_others(serve, monkeypatch):
+    games = [{"key": str(i), "name": f"G{i}", "exe": "", "prefix": ""} for i in range(5)]
+    broken, asked = {"G1": stores.StoreError("HTTP 500"), "G2": ValueError("odd answer")}, []
+
+    def fake(game, entry, *_):
+        asked.append(game["name"])
+        if game["name"] in broken:
+            raise broken[game["name"]]
+        entry["result"] = {"checked": update_service.time.time()}
+        return []
+    monkeypatch.setattr(update_service.checker, "check", fake)
+
+    async def go(service):
+        await service.check_all()
+        overview = await service.get_overview()
+        assert overview["last_check"] and not overview["error"] and len(asked) == 5
+        assert overview["games"][2]["problem"] == "odd answer"
+        asked.clear()
+        for _ in range(5):
+            await service._check_what_is_due()
+        assert asked == ["G1", "G2"] * update_service.RETRIES
+
+        asked.clear()
+        broken.update({g["name"]: stores.StoreError("offline") for g in games})
+        await service.check_all()
+        assert (await service.get_overview())["error"] == "offline" and len(asked) == update_service.GIVE_UP
+    serve(games, Web(), go)
+
+
+def test_renamed_game_keeps_the_choices_but_a_new_one_doesnt(add, serve):
+    games = [add()]
+
+    async def go(service):
+        await service.check_all()
+        await service.set_ignored("native:1", True)
+        games[0] = {**games[0], "name": "Quest, my favourite"}
+        await service.check_all()
+        assert (await service.get_overview())["games"][0]["ignored"]
+        games[0] = add("Other")
+        await service.check_all()
+        assert "ignored" not in (await service.get_overview())["games"][0]
+    serve(games, Web(), go)
+
+
+def test_unknown_game_is_found_by_other_title_or_number(add, serve):
+    web = Web()
+    web.search = []
+
+    async def go(service):
+        await service.check_all()
+        assert (await service.get_overview())["games"][0]["candidates"] == []
+        assert await service.search_steam("7") == [{"id": 7, "name": "Quest"}]
+        assert await service.search_steam(" ") == []
+        await service.set_steam_id("native:1", 7)
+        await finished(service)
+        assert (await service.get_overview())["games"][0]["result"]["steam_name"] == "Quest"
+    serve([add()], web, go)
+
+
+def test_damaged_state_is_kept_aside(tmp_path, serve):
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "games.json").write_text('{"games": ')
+
+    async def go(service):
+        assert (await service.get_overview())["games"] == []
+    serve([], Web(), go)
+    assert (tmp_path / "s" / "games.broken").read_text() == '{"games": '
+
+
+def test_state_of_older_versions_can_be_read(tmp_path, serve):
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "games.json").write_text(json.dumps({
+        "games": {"native:1": {"name": "Quest", "steam_id": 7}}, "last_check": 0,
+        "news": [{"key": "native:1", "name": "Quest", "kind": "update", "text": ""}]}))
+
+    async def go(service):
+        assert (await service.get_news())[0]["id"]
+    serve([], Web(), go)
 
 
 def test_broken_second_lutris_install_doesnt_hide_the_games(tmp_path):
@@ -282,7 +491,7 @@ def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
         assert first["error"] and not first["last_check"] and not first["checking"]
         limited.clear()
         await plugin.check_all(skip_recent=True)
-        assert asked == ["G0", "G1", "G2"] and (await plugin.get_overview())["last_check"]
+        assert sorted(asked) == ["G0", "G1", "G2"] and (await plugin.get_overview())["last_check"]
         await plugin.stop()
     asyncio.run(go())
 
@@ -305,6 +514,20 @@ def test_plugin_says_why_it_cant_start(monkeypatch):
         raise ImportError("no module named ssl")
     monkeypatch.setattr(main.importlib, "import_module", broken)
     assert "no module named ssl" in ask()["problem"]
+
+
+def test_plugin_tries_to_start_again(tmp_path, monkeypatch):
+    decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
+
+    async def go():
+        plugin = main.Plugin()
+        with monkeypatch.context() as m:
+            m.setattr(main.importlib, "import_module", lambda _: 1 / 0)
+            await plugin._main()
+            assert "problem" in await plugin.ask("t", "get_overview")
+        assert "value" in await plugin.ask("t", "get_overview")
+        await plugin._unload()
+    asyncio.run(go())
 
 
 def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):

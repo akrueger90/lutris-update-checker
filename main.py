@@ -10,7 +10,8 @@ except (KeyError, OSError):
 
 
 def note(text: str) -> None:
-    LOG.write(text.rstrip() + "\n")
+    if LOG.tell() < 200_000:  # the start matters most, and something may fail again and again
+        LOG.write(text.rstrip() + "\n")
 
 
 note(f"Python {sys.version.split()[0]}, Decky {os.environ.get('DECKY_VERSION')}, started")
@@ -32,7 +33,8 @@ note("Imports done")
 
 ANSWER_TIME = 10  # the panel gives up after 16 seconds
 # All of them can be asked for twice, as the panel repeats a question that got no answer
-METHODS = ("get_overview", "start_check", "get_news", "news_shown", "confirm_current", "set_ignored", "set_steam_id")
+METHODS = ("get_overview", "start_check", "get_news", "news_shown", "confirm_current", "set_ignored", "search_steam",
+           "set_steam_id")
 
 
 class Plugin:
@@ -50,6 +52,7 @@ class Plugin:
         faulthandler.cancel_dump_traceback_later()
 
     async def _start(self) -> None:
+        self._problem = ""
         try:
             # In a thread, so that Decky gets an answer even if this never finishes
             module = await asyncio.to_thread(importlib.import_module, "update_service")
@@ -70,6 +73,9 @@ class Plugin:
             await self._service.stop()
 
     async def _call(self, method: str, *args: Any) -> Any:
+        if self._problem and self._starting.done():
+            self._starting = asyncio.create_task(self._start())  # perhaps it works this time
+
         async def answer() -> Any:
             await asyncio.shield(self._starting)
             if self._problem:
@@ -110,8 +116,12 @@ def _end_of(text: str) -> str:
 def _where_threads_are() -> str:
     """The code each thread but this one is stuck in."""
     here = sys._getframe()
-    return "".join(
-        "".join(traceback.format_stack(frame)[-3:]) for frame in sys._current_frames().values()
-        if frame is not here and "update_service" in "".join(traceback.format_stack(frame))
-        or frame is not here and "importlib" in "".join(traceback.format_stack(frame)[-3:])
-    ) or "No thread is working on it."
+    found = ""
+    for frame in sys._current_frames().values():
+        if frame is here:
+            continue
+        stack = traceback.format_stack(frame)
+        end = "".join(stack[-3:])
+        if "update_service" in "".join(stack) or "importlib" in end:
+            found += end
+    return found or "No thread is working on it."

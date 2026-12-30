@@ -8,7 +8,19 @@ const german: Record<string, string> = {
   "Up to date": "Aktuell",
   "Not checked": "Wird nicht geprüft",
   "Not checked yet": "Noch nicht geprüft",
-  "Not found on Steam. Choose the game yourself.": "Auf Steam nicht eindeutig gefunden. Wähle das Spiel selbst aus.",
+  "Not found on Steam for certain. Choose the game yourself.": "Auf Steam nicht eindeutig gefunden. Wähle das Spiel selbst aus.",
+  "Without a result": "Ohne Ergebnis",
+  "Steam doesn't say how new this game is.": "Steam verrät für dieses Spiel keinen Stand.",
+  "The game's files can't be reached. Is the drive connected?": "Die Dateien des Spiels sind nicht erreichbar. Ist das Laufwerk angeschlossen?",
+  "The last check failed": "Die letzte Prüfung ist fehlgeschlagen",
+  "Its DLCs couldn't be looked up": "Die DLCs ließen sich nicht abfragen",
+  "Title or number on Steam": "Titel oder Nummer auf Steam",
+  "Search on Steam": "Auf Steam suchen",
+  "Searching…": "Suche …",
+  "Nothing found. Try another title.": "Nichts gefunden. Versuche einen anderen Titel.",
+  "Choose…": "Auswählen …",
+  "That didn't work": "Das hat nicht geklappt",
+  "The check can't be started": "Die Prüfung lässt sich nicht starten",
   "Installed": "Installiert",
   "files from": "Dateien vom",
   "build from": "Stand vom",
@@ -25,7 +37,7 @@ const german: Record<string, string> = {
   "Game on Steam": "Spiel auf Steam",
   "Check this game again": "Dieses Spiel wieder prüfen",
   "Don't check this game": "Dieses Spiel nicht prüfen",
-  "Not all games could be checked": "Nicht alle Spiele konnten geprüft werden",
+  "Not all games could be checked. The plugin tries again later": "Nicht alle Spiele konnten geprüft werden. Das Plugin versucht es später noch einmal",
   "Last check": "Letzte Prüfung",
   "Checking…": "Prüfe …",
   "Try again": "Erneut versuchen",
@@ -38,8 +50,11 @@ const german: Record<string, string> = {
   "Check now": "Jetzt prüfen",
 };
 
-export function t(text: string): string {
+export function locale(): string {
   const steam = (window as unknown as { LocalizationManager?: { m_rgLocalesToUse?: string[] } }).LocalizationManager;
-  const locale = steam?.m_rgLocalesToUse?.[0] ?? navigator.language;
-  return locale.toLowerCase().startsWith("de") ? german[text] ?? text : text;
+  return steam?.m_rgLocalesToUse?.[0] ?? navigator.language;
+}
+
+export function t(text: string): string {
+  return locale().toLowerCase().startsWith("de") ? german[text] ?? text : text;
 }

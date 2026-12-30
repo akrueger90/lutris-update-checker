@@ -3,7 +3,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterator, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple, TypedDict
 
 import pe_version
 
@@ -13,6 +13,17 @@ _SHARED = {"drive_c", "program files", "program files (x86)", "games", "gog game
 _GAME_FILES = (".exe", ".dll", ".pak", ".ucas", ".utoc", ".assets", ".bundle", ".pck", ".bdt", ".rpf", ".forge", ".arc")
 _INNER = {"binaries", "win64", "win32", "bin", "x64", "x86", "bin64", "bin32", "system", "wingdk", "retail"}
 _MAX_FILES = 20000
+
+
+class Files(TypedDict):
+    version: Optional[str]
+    version_is_engine: bool
+    built: Optional[int]
+    files_date: int
+    steam_id: Optional[int]
+    gog_id: Optional[str]
+    gog_build: Optional[str]
+    gog_dlcs: List[str]
 
 
 def game_folder(exe: str, prefix: str) -> Path:
@@ -32,7 +43,8 @@ def _walk(folder: Path, prefix: str) -> Iterator[Tuple[str, str]]:
     count = 0
     for root, dirs, files in os.walk(folder):
         # A prefix inside of the game's folder is Wine's, not the game's
-        dirs[:] = [d for d in dirs if os.path.join(root, d) != prefix and d not in ("drive_c", "dosdevices")]
+        # Sorted, so that a very big game is cut off at the same place every time.
+        dirs[:] = [d for d in sorted(dirs) if os.path.join(root, d) != prefix and d not in ("drive_c", "dosdevices")]
         for name in files:
             count += 1
             if count > _MAX_FILES:
@@ -40,7 +52,7 @@ def _walk(folder: Path, prefix: str) -> Iterator[Tuple[str, str]]:
             yield root, name
 
 
-def inspect(exe: str, prefix: str = "") -> Dict[str, Any]:
+def inspect(exe: str, prefix: str = "") -> Files:
     """Facts about an installed game. Raises OSError if its .exe can't be reached."""
     os.stat(exe)
     folder = game_folder(exe, prefix)
@@ -71,7 +83,6 @@ def inspect(exe: str, prefix: str = "") -> Dict[str, Any]:
     main = next((i for g, i in gog.items() if str(i.get("rootGameId", g)) == g), None)
     program = pe_version.read(exe)
     return {
-        "folder": str(folder),
         "version": program["version"],
         # Unity writes its own version into the .exe, not the game's
         "version_is_engine": unity and bool(re.match(r"(20\d\d|6000|[45])\.\d", program["version"] or "")),

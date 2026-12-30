@@ -1,4 +1,4 @@
-/** What the fork's release workflow publishes next to the newest test version. */
+/** What the release workflow publishes next to the newest test version. */
 export interface TestVersion {
   version: string;
   sha256: string;

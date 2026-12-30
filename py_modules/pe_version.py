@@ -16,40 +16,40 @@ def read(path: str) -> Dict[str, Any]:
 
 
 # Reads only the few bytes it needs, as some programs are hundreds of megabytes
-def _unpack(file: int, layout: str, at: int) -> tuple:
-    return struct.unpack(layout, os.pread(file, struct.calcsize(layout), at))
+def _unpack(fd: int, layout: str, at: int) -> tuple:
+    return struct.unpack(layout, os.pread(fd, struct.calcsize(layout), at))
 
 
-def _u16(file: int, at: int) -> int:
-    return _unpack(file, "<H", at)[0]
+def _u16(fd: int, at: int) -> int:
+    return _unpack(fd, "<H", at)[0]
 
 
-def _u32(file: int, at: int) -> int:
-    return _unpack(file, "<I", at)[0]
+def _u32(fd: int, at: int) -> int:
+    return _unpack(fd, "<I", at)[0]
 
 
-def _read(data: int) -> Dict[str, Any]:
-    pe = _u32(data, 0x3C)
-    if os.pread(data, 2, 0) != b"MZ" or os.pread(data, 4, pe) != b"PE\0\0":
+def _read(fd: int) -> Dict[str, Any]:
+    pe = _u32(fd, 0x3C)
+    if os.pread(fd, 2, 0) != b"MZ" or os.pread(fd, 4, pe) != b"PE\0\0":
         return {"version": None, "built": None}
-    built = _u32(data, pe + 8)
+    built = _u32(fd, pe + 8)
     optional = pe + 24
-    directories = optional + (112 if _u16(data, optional) == 0x20B else 96)
+    directories = optional + (112 if _u16(fd, optional) == 0x20B else 96)
     try:
-        version = _version(data, pe, optional, _u32(data, directories + 16))
+        version = _version(fd, pe, optional, _u32(fd, directories + 16))
     except (struct.error, IndexError):
         version = None
     return {"version": version, "built": built}
 
 
-def _version(data: int, pe: int, optional: int, resources_rva: int) -> Optional[str]:
+def _version(fd: int, pe: int, optional: int, resources_rva: int) -> Optional[str]:
     if not resources_rva:
         return None
-    sections = optional + _u16(data, pe + 20)
+    sections = optional + _u16(fd, pe + 20)
 
     def offset(rva: int) -> int:
-        for i in range(_u16(data, pe + 6)):
-            size, address, raw_size, raw = _unpack(data, "<IIII", sections + 40 * i + 8)
+        for i in range(_u16(fd, pe + 6)):
+            size, address, raw_size, raw = _unpack(fd, "<IIII", sections + 40 * i + 8)
             if address <= rva < address + max(size, raw_size):
                 return raw + rva - address
         raise IndexError(rva)
@@ -57,8 +57,8 @@ def _version(data: int, pe: int, optional: int, resources_rva: int) -> Optional[
     root = offset(resources_rva)
 
     def entries(at: int):
-        for i in range(_u16(data, at + 12) + _u16(data, at + 14)):
-            yield _unpack(data, "<II", at + 16 + 8 * i)
+        for i in range(_u16(fd, at + 12) + _u16(fd, at + 14)):
+            yield _unpack(fd, "<II", at + 16 + 8 * i)
 
     # Type, then name, then language. The first of each will do.
     at = next((o for n, o in entries(root) if n == RT_VERSION), None)
@@ -70,9 +70,9 @@ def _version(data: int, pe: int, optional: int, resources_rva: int) -> Optional[
         at = next((o for _, o in entries(root + (at & 0x7FFFFFFF))), None)
     if at is None or at & 0x80000000:
         return None
-    rva, size = _unpack(data, "<II", root + at)
+    rva, size = _unpack(fd, "<II", root + at)
     start = offset(rva)
-    return _best(os.pread(data, min(size, 1 << 16), start))
+    return _best(os.pread(fd, min(size, 1 << 16), start))
 
 
 def _best(blob: bytes) -> Optional[str]:

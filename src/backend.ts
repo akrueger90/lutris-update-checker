@@ -1,4 +1,5 @@
 import { callable } from "@decky/api";
+import { name as PLUGIN_NAME } from "../plugin.json";
 import { t } from "./i18n";
 
 export interface Result {
@@ -6,19 +7,23 @@ export interface Result {
   source: "steam" | "gog" | null;
   installed: string | null;
   files_date: number;
+  build?: string | null;
   latest?: string | null;
   latest_date?: number | null;
   notes?: { title: string; date: number } | null;
   steam_name?: string | null;
   dlcs?: string[];
   dlc_count?: number;
+  dlc_problem?: string;
 }
+export interface SteamGame { id: number; name: string }
 export interface Game {
   key: string;
   name: string;
   steam_id?: number | null;
-  candidates?: { id: number; name: string }[];
+  candidates?: SteamGame[];
   ignored?: boolean;
+  problem?: string;
   result?: Result;
 }
 export interface Overview {
@@ -29,6 +34,9 @@ export interface Overview {
   games: Game[];
 }
 export interface News { id: string; key: string; name: string; kind: "update" | "dlc"; text: string }
+
+/** What to show the user about something that was thrown. */
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const send = callable<[string, string, ...unknown[]], unknown>("ask");
 const AGAIN = [0, 3000, 8000]; // when to ask, in ms
@@ -74,15 +82,16 @@ export const getOverview = () => ask<Overview>("get_overview");
 export const startCheck = () => ask<void>("start_check");
 export const getNews = () => ask<News[]>("get_news");
 export const newsShown = (ids: string[]) => ask<void>("news_shown", ids);
-export const confirmCurrent = (key: string) => ask<void>("confirm_current", key);
+export const confirmCurrent = (key: string, build: string) => ask<void>("confirm_current", key, build);
 export const setIgnored = (key: string, ignored: boolean) => ask<void>("set_ignored", key, ignored);
+export const searchSteam = (text: string) => ask<SteamGame[]>("search_steam", text);
 export const setSteamId = (key: string, appid: number) => ask<void>("set_steam_id", key, appid);
 
 /** What the background service wrote down while it started. Comes another way than the answers. */
 async function startLog(): Promise<string> {
   try {
     const token = (window as unknown as { deckyAuthToken?: string }).deckyAuthToken ?? "";
-    const response = await fetch("http://127.0.0.1:1337/plugins/Lutris%20Update%20Checker/data/start.log", {
+    const response = await fetch(`http://127.0.0.1:1337/plugins/${encodeURIComponent(PLUGIN_NAME)}/data/start.log`, {
       headers: { "X-Decky-Auth": token },
       cache: "no-store",
     });

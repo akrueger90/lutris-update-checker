@@ -11,7 +11,7 @@ test("compares test versions by number", () => {
 });
 
 test("refuses an incomplete latest.json", () => {
-  const good = { version: "0.2.0-test.5", sha256: "a".repeat(64), artifact: "https://example.com/CopyDeck.zip" };
+  const good = { version: "0.2.0-test.5", sha256: "a".repeat(64), artifact: "https://example.com/LutrisUpdateChecker.zip" };
   assert.deepEqual(readTestVersion(good), good);
   for (const bad of [null, {}, { ...good, sha256: "" }, { ...good, version: "dev" }, { ...good, artifact: "file:///x" }]) {
     assert.throws(() => readTestVersion(bad));

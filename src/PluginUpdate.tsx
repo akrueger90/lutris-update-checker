@@ -2,11 +2,12 @@ import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
 import { fetchNoCors } from "@decky/api";
 import { useState } from "react";
 import { version as installed } from "../package.json";
+import { name as PLUGIN_NAME } from "../plugin.json";
+import { errorText } from "./backend";
 import { t } from "./i18n";
 import { isNewer, readTestVersion } from "./testVersion";
 
 const LATEST_URL = "https://github.com/akrueger90/lutris-update-checker/releases/download/test/latest.json";
-const PLUGIN_NAME = "Lutris Update Checker";
 const INSTALL_TYPE_UPDATE = 2;
 
 /** Decky's own connection to its backend. Not part of its plugin API, so it may be missing. */
@@ -35,7 +36,7 @@ export function PluginUpdate() {
         latest.artifact, PLUGIN_NAME, latest.version, latest.sha256, INSTALL_TYPE_UPDATE,
       );
     } catch (e) {
-      setStatus(`${t("Could not update")}: ${e instanceof Error ? e.message : String(e)}`);
+      setStatus(`${t("Could not update")}: ${errorText(e)}`);
     } finally {
       setLooking(false);
     }

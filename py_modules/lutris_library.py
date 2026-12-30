@@ -4,9 +4,16 @@ import os
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, TypedDict
 
 import yaml
+
+
+class Game(TypedDict):
+    key: str
+    name: str
+    exe: str
+    prefix: str  # "" if there is none
 
 
 def _locations(home: Path) -> List[Dict[str, Any]]:
@@ -22,7 +29,7 @@ def _locations(home: Path) -> List[Dict[str, Any]]:
     return found
 
 
-def _config_file(games_dir: Path, row: Dict[str, Any]) -> Path | None:
+def _config_file(games_dir: Path, row: Dict[str, Any]) -> Optional[Path]:
     if row.get("configpath"):
         path = games_dir / f"{row['configpath']}.yml"
         return path if path.is_file() else None
@@ -43,9 +50,8 @@ def _rows(db: Path) -> List[Dict[str, Any]]:
         con.close()
 
 
-def installed_games(home: Path) -> List[Dict[str, str]]:
-    """Installed wine games as { key, name, exe, prefix }."""
-    games = []
+def installed_games(home: Path) -> List[Game]:
+    games: List[Game] = []
     errors: List[Exception] = []
     readable = False
     for loc in _locations(home):
