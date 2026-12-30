@@ -8,7 +8,7 @@
 
 A Decky plugin that tells you in Steam when a Windows game you start with Lutris has an update or a new DLC. It only reads. You install the updates yourself.
 
-> **Test version.** So far tested mostly with made-up games. The comparison with GOG has never run against the real service.
+> **Test version.** So far tested mostly with made-up games.
 
 ### Install
 
@@ -31,7 +31,6 @@ To update, press **Update plugin** at the very bottom of the plugin.
 - **I have the newest version** remembers the current build. Only the next one is reported then.
 - New DLCs are reported from the second check on, announced ones only once they are out. Steam doesn't tell which ones you already have.
 - If a game can't be checked, the reason is shown with the game, and the plugin tries again later.
-- GOG games with a `goggame-*.info` file are compared with GOG directly.
 - If the plugin can't find a game for certain, you choose it yourself. You can search for another title or the number on Steam. For games the comparison doesn't suit, such as old DVD editions, press **Don't check this game**.
 
 For this, the names and Steam numbers of your games are sent to Steam, GOG and the unofficial service [api.steamcmd.net](https://www.steamcmd.net).
@@ -40,7 +39,7 @@ For this, the names and Steam numbers of your games are sent to Steam, GOG and t
 
 Ein Decky-Plugin, das in Steam Bescheid gibt, wenn es für Windows-Spiele aus Lutris ein Update oder einen neuen DLC gibt. Es liest nur. Updates installierst du selbst.
 
-> **Testversion.** Bisher vor allem mit erfundenen Spielen getestet. Der Vergleich mit GOG ist noch nie gegen den echten Dienst gelaufen.
+> **Testversion.** Bisher vor allem mit erfundenen Spielen getestet.
 
 ### Installieren
 
@@ -63,7 +62,6 @@ Aktualisieren: ganz unten im Plugin auf **Plugin aktualisieren** drücken.
 - **Ich habe die neueste Version** merkt sich den aktuellen Build. Gemeldet wird dann erst der nächste.
 - Neue DLCs werden ab der zweiten Prüfung gemeldet, angekündigte erst, wenn sie erschienen sind. Welche du schon hast, ist über Steam nicht erkennbar.
 - Klappt die Prüfung bei einzelnen Spielen nicht, steht der Grund beim Spiel, und das Plugin versucht es später noch einmal.
-- GOG-Spiele mit `goggame-*.info` werden direkt mit GOG verglichen.
 - Findet das Plugin ein Spiel nicht eindeutig, wählst du es selbst aus. Dafür kannst du nach einem anderen Titel oder der Steam-Nummer suchen. Spiele, für die der Vergleich nicht passt, etwa alte DVD-Fassungen, lassen sich mit **Dieses Spiel nicht prüfen** abschalten.
 
 Dafür gehen die Namen und Steam-Nummern der Spiele an Steam, GOG und den inoffiziellen Dienst [api.steamcmd.net](https://www.steamcmd.net).
