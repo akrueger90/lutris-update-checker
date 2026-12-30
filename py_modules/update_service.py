@@ -23,7 +23,7 @@ RETRIES = 3  # for single games that failed, until the next daily check
 GIVE_UP = 3  # so many failures in a row mean that the network or a store is down
 ALL, FAILED = "all", "failed"
 PAUSE = 2.0  # seconds between games, to go easy on the stores
-# The panel translates it
+# The panel translates it and shows these games in a group, see backend.ts
 NO_FILES = "The game's files can't be reached. Is the drive connected?"
 
 
@@ -232,7 +232,7 @@ class Service:
             self._start(self.check_all(), ALL)
 
     async def get_overview(self) -> Dict[str, Any]:
-        shown = ("steam_id", "candidates", "ignored", "problem", "result")
+        shown = ("steam_id", "candidates", "ignored", "problem", "exe", "result")
         games = await asyncio.to_thread(self._games)
         return {
             "checking": bool(self._checks), "error": self._error, "progress": self._progress,

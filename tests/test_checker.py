@@ -457,6 +457,10 @@ def test_takes_over_the_data_from_before_the_new_name(tmp_path, serve):
     serve([], Web(), changed)
 
 
+def test_panel_knows_the_text_about_missing_files():
+    assert f'"{update_service.NO_FILES}"' in (ROOT / "src" / "backend.ts").read_text("utf-8")
+
+
 def test_state_of_older_versions_can_be_read(tmp_path, serve):
     (tmp_path / "s").mkdir()
     (tmp_path / "s" / "games.json").write_text(json.dumps({

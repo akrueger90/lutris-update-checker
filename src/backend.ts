@@ -16,6 +16,9 @@ export interface Result {
   dlc_count?: number;
   dlc_problem?: string;
 }
+/** What update_service.py says about a game whose files are missing. */
+export const NO_FILES = "The game's files can't be reached. Is the drive connected?";
+
 export interface SteamGame { id: number; name: string }
 export interface Game {
   key: string;
@@ -24,6 +27,7 @@ export interface Game {
   candidates?: SteamGame[];
   ignored?: boolean;
   problem?: string;
+  exe?: string;
   result?: Result;
 }
 export interface Overview {

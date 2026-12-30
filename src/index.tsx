@@ -3,7 +3,7 @@ import { addEventListener, definePlugin, removeEventListener, toaster } from "@d
 import { useCallback, useEffect, useRef, useState } from "react";
 import { name as PLUGIN_NAME } from "../plugin.json";
 import {
-  confirmCurrent, errorText, getNews, getOverview, newsShown, searchSteam, setIgnored, setSteamId, startCheck,
+  confirmCurrent, errorText, getNews, getOverview, newsShown, NO_FILES, searchSteam, setIgnored, setSteamId, startCheck,
   type Game, type Overview,
 } from "./backend";
 import { locale, t } from "./i18n";
@@ -33,9 +33,10 @@ async function notify() {
   for (const n of news) toast(n.kind === "dlc" ? t("New DLC") : t("Update available"), n.text ? `${n.name}: ${n.text}` : n.name);
 }
 
-function describe({ result: r, problem }: Game): string {
+function describe({ result: r, problem, exe }: Game): string {
   const lines = problem ? [`${t("The last check failed")}: ${t(problem)}`] : [];
-  if (!r) return lines[0] ?? t("Not checked yet");
+  if (problem === NO_FILES && exe) lines.push(`${t("Expected at")}: ${exe}`);
+  if (!r) return lines.join("\n") || t("Not checked yet");
   if (!r.source) return [...lines, t("Not found on Steam for certain. Choose the game yourself.")].join("\n");
   lines.push(`${t("Installed")}: ${r.installed ? `${r.installed}, ` : ""}${t("files from")} ${date(r.files_date)}`);
   lines.push(r.status === "unknown"
@@ -52,7 +53,7 @@ function describe({ result: r, problem }: Game): string {
 /** The one line below a game's name in the list. */
 function summary({ ignored, problem, result }: Game): string | undefined {
   if (ignored) return undefined;
-  if (problem) return t(problem);
+  if (problem) return problem === NO_FILES ? undefined : t(problem); // that group says it once for all
   return result?.status === "update" ? `${date(result.files_date)} → ${date(result.latest_date)}` : undefined;
 }
 
@@ -124,8 +125,11 @@ function GameDialog({ game, changed, closeModal }: { game: Game; changed: () => 
   );
 }
 
-function groupOf({ ignored, result }: Game): string {
+const byName = (a: Game, b: Game) => a.name.localeCompare(b.name, locale(), { numeric: true, sensitivity: "base" });
+
+function groupOf({ ignored, problem, result }: Game): string {
   if (ignored) return "Not checked";
+  if (problem === NO_FILES) return "Files not reachable";
   if (result && !result.source) return "Not assigned";
   switch (result?.status) {
     case "update": return "Update available";
@@ -134,7 +138,7 @@ function groupOf({ ignored, result }: Game): string {
     default: return "Without a result";
   }
 }
-const GROUPS = ["Update available", "Maybe outdated", "Not assigned", "Without a result", "Up to date", "Not checked"];
+const GROUPS = ["Update available", "Maybe outdated", "Not assigned", "Without a result", "Files not reachable", "Up to date", "Not checked"];
 
 function Panel() {
   const [data, setData] = useState<Overview | null>(null);
@@ -209,9 +213,12 @@ function Panel() {
         </PanelSectionRow>
       </PanelSection>
       {data && GROUPS.map((title) => {
-        const games = data.games.filter((g) => groupOf(g) === title);
+        const games = data.games.filter((g) => groupOf(g) === title).sort(byName);
         return games.length > 0 && (
           <PanelSection key={title} title={`${t(title)} (${games.length})`}>
+            {title === "Files not reachable" && (
+              <PanelSectionRow><div style={{ fontSize: 12, opacity: 0.7 }}>{t("Is the drive with these games connected?")}</div></PanelSectionRow>
+            )}
             {games.map((game) => (
               <PanelSectionRow key={game.key}>
                 <ButtonItem
