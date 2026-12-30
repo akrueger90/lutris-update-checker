@@ -13,7 +13,7 @@ const INSTALL_TYPE_UPDATE = 2;
 type DeckyBackend = { call(route: string, ...args: unknown[]): Promise<void> };
 
 /** Looks for a newer test version of this plugin and has Decky ask whether to install it. */
-export function PluginUpdate({ busy }: { busy: boolean }) {
+export function PluginUpdate() {
   const [looking, setLooking] = useState(false);
   const [status, setStatus] = useState("");
 
@@ -44,7 +44,7 @@ export function PluginUpdate({ busy }: { busy: boolean }) {
   return (
     <PanelSection title={t("Test version")}>
       <PanelSectionRow>
-        <ButtonItem layout="below" onClick={update} disabled={looking || busy} description={status || installed}>
+        <ButtonItem layout="below" onClick={update} disabled={looking} description={status || installed}>
           {looking ? t("Checking…") : t("Update plugin")}
         </ButtonItem>
       </PanelSectionRow>

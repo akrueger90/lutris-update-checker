@@ -25,7 +25,7 @@ interface Game {
   ignored?: boolean;
   result?: Result;
 }
-interface Overview { checking: boolean; error: string; last_check: number; games: Game[] }
+interface Overview { checking: boolean; error: string; progress: { done?: number; total?: number; name?: string }; last_check: number; games: Game[] }
 interface News { key: string; name: string; kind: "update" | "dlc"; text: string }
 
 const getOverview = callable<[], Overview>("get_overview");
@@ -101,7 +101,14 @@ const GROUPS: [string, (g: Game) => boolean][] = [
 function Panel() {
   const [data, setData] = useState<Overview | null>(null);
   const [failed, setFailed] = useState("");
-  const load = () => { getOverview().then(setData, (e) => setFailed(String(e))); };
+  const load = () => {
+    // A backend that has crashed never answers
+    const silence = new Promise<never>((_, reject) => setTimeout(() => reject(t("The plugin's background service doesn't answer.")), 15000));
+    Promise.race([getOverview(), silence]).then(
+      (d) => { setData(d); setFailed(""); },
+      (e) => { setData(null); setFailed(e instanceof Error ? e.message : String(e)); },
+    );
+  };
   useEffect(() => {
     load();
     addEventListener("game_checked", load);
@@ -113,18 +120,32 @@ function Panel() {
   }, []);
 
   const check = async () => {
-    setData((d) => d && { ...d, checking: true });
+    setData((d) => d && { ...d, checking: true, progress: {} });
     await startCheck();
   };
+  const { done = 0, total, name } = data?.progress ?? {};
+  let label = t("Check now");
+  let hint = data?.last_check ? `${t("Last check")}: ${new Date(data.last_check * 1000).toLocaleString()}` : "";
+  if (failed) {
+    label = t("Try again");
+    hint = `${t("The game list can't be loaded")}: ${failed}`;
+  } else if (!data) {
+    label = t("Loading games…");
+  } else if (data.checking) {
+    label = total ? `${t("Checking…")} ${done + 1}/${total}` : t("Checking…");
+    hint = `${name ? `${name}. ` : ""}${t("With many games this takes a few minutes.")}`;
+  } else if (data.error) {
+    hint = `${t("Not all games could be checked")}: ${data.error}`;
+  } else if (!data.games.length) {
+    hint = t("No Windows games found in Lutris.");
+  }
 
   return (
     <>
       <PanelSection>
         <PanelSectionRow>
-          <ButtonItem layout="below" onClick={check} disabled={!data || data.checking}
-            description={failed || (data?.error ? `${t("Not all games could be checked")}: ${data.error}`
-              : data?.last_check ? `${t("Last check")}: ${new Date(data.last_check * 1000).toLocaleString()}` : "")}>
-            {data?.checking ? t("Checking…") : t("Check now")}
+          <ButtonItem layout="below" onClick={failed ? load : check} disabled={!failed && (!data || data.checking)} description={hint}>
+            {label}
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
@@ -146,7 +167,7 @@ function Panel() {
           </PanelSection>
         );
       })}
-      <PluginUpdate busy={!data || data.checking} />
+      <PluginUpdate />
     </>
   );
 }

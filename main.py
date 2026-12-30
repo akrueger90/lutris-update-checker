@@ -12,6 +12,7 @@ import lutris
 from stores import Gog, RateLimited, Steam, StoreError
 
 INTERVAL = 24 * 3600
+RECENT = 20 * 3600  # a check that was cut short goes on with the games it is still missing
 PAUSE = 2.0  # seconds between games, to go easy on the stores
 
 
@@ -21,6 +22,7 @@ class Plugin:
         self._state: Dict[str, Any] = self._load()
         self._checking = False
         self._error = ""
+        self._progress: Dict[str, Any] = {}
         self._tasks: set = set()
         self._loop_task = asyncio.create_task(self._loop())
 
@@ -51,7 +53,7 @@ class Plugin:
         await asyncio.sleep(60)  # let Steam start and the network connect
         while True:
             if time.time() - self._state["last_check"] >= INTERVAL:
-                await self.check_all()
+                await self.check_all(skip_recent=True)
             # Short, because a sleeping Deck doesn't count the time
             await asyncio.sleep(1800)
 
@@ -62,13 +64,18 @@ class Plugin:
     def _entry(self, key: str) -> Dict[str, Any]:
         return self._state["games"].setdefault(key, {})
 
-    async def _check(self, games: List[Dict[str, str]]) -> bool:
+    @staticmethod
+    def _is_recent(entry: Dict[str, Any]) -> bool:
+        return time.time() - (entry.get("result") or {}).get("checked", 0) < RECENT
+
+    async def _check(self, games: List[Dict[str, str]], skip_recent: bool = False) -> bool:
         """Check games one after the other. False if it had to stop early."""
         if self._checking:
             return False
         self._checking = True
         self._error = ""
         done = True
+        asked = False
         try:
             for i, game in enumerate(games):
                 entry = self._entry(game["key"])
@@ -76,10 +83,13 @@ class Plugin:
                 if entry.get("name") not in (None, game["name"]):
                     entry.clear()
                 entry["name"] = game["name"]
-                if entry.get("ignored"):
+                self._progress = {"done": i, "total": len(games), "name": game["name"]}
+                if entry.get("ignored") or skip_recent and self._is_recent(entry):
                     continue
-                if i:
+                await decky.emit("game_checked")
+                if asked:
                     await asyncio.sleep(PAUSE)
+                asked = True
                 try:
                     news = await asyncio.to_thread(checker.check, game, entry, Steam(), Gog())
                 except RateLimited as e:
@@ -93,24 +103,26 @@ class Plugin:
                     continue
                 self._state["news"] += news
                 self._save()
-                await decky.emit("game_checked")
         finally:
             self._checking = False
+            self._progress = {}
         if self._error:
             decky.logger.warning("Not all games could be checked: %s", self._error)
         self._save()
         await decky.emit("check_finished")
         return done
 
-    async def check_all(self) -> None:
+    async def check_all(self, skip_recent: bool = False) -> None:
         try:
             games = await asyncio.to_thread(self._games)
         except Exception:
             decky.logger.exception("Can't read the Lutris library")
+            await decky.emit("check_finished")
             return
-        if await self._check(games):
+        if await self._check(games, skip_recent):
             self._state["last_check"] = time.time()
             self._save()
+            await decky.emit("game_checked")  # so that the panel shows the new date
 
     async def start_check(self) -> None:
         """Check now, without making the panel wait for it."""
@@ -119,7 +131,8 @@ class Plugin:
     async def get_overview(self) -> Dict[str, Any]:
         games = await asyncio.to_thread(self._games)
         return {
-            "checking": self._checking, "error": self._error, "last_check": self._state["last_check"],
+            "checking": self._checking, "error": self._error, "progress": self._progress,
+            "last_check": self._state["last_check"],
             "games": [
                 {**{k: v for k, v in self._state["games"].get(g["key"], {}).items()
                     if k in ("steam_id", "candidates", "ignored", "result")}, "key": g["key"], "name": g["name"]}

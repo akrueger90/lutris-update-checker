@@ -1,4 +1,5 @@
 """Reads which Windows games Lutris has installed. Never writes anything."""
+import logging
 import os
 import re
 import sqlite3
@@ -33,18 +34,31 @@ def _config_file(games_dir: Path, row: Dict[str, Any]) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def _rows(db: Path) -> List[Dict[str, Any]]:
+    con = sqlite3.connect(f"{db.absolute().as_uri()}?mode=ro", uri=True, timeout=5)
+    try:
+        con.row_factory = sqlite3.Row
+        return [dict(r) for r in con.execute("SELECT * FROM games WHERE installed = 1 AND runner = 'wine'")]
+    finally:
+        con.close()
+
+
 def installed_games(home: Path) -> List[Dict[str, str]]:
     """Installed wine games as { key, name, exe, prefix }."""
     games = []
+    errors: List[Exception] = []
+    readable = False
     for loc in _locations(home):
         if not loc["db"].is_file():
             continue
-        con = sqlite3.connect(f"{loc['db'].absolute().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
-            con.row_factory = sqlite3.Row
-            rows = [dict(r) for r in con.execute("SELECT * FROM games WHERE installed = 1 AND runner = 'wine'")]
-        finally:
-            con.close()
+            rows = _rows(loc["db"])
+        except sqlite3.Error as e:
+            # For example left over from an earlier install. The other one can still be read.
+            logging.getLogger().warning("Can't read %s: %s", loc["db"], e)
+            errors.append(e)
+            continue
+        readable = True
         for row in rows:
             path = _config_file(loc["games"], row)
             if not path:
@@ -65,4 +79,6 @@ def installed_games(home: Path) -> List[Dict[str, str]]:
                 "exe": os.path.normpath(exe),
                 "prefix": os.path.normpath(prefix) if prefix else "",
             })
+    if errors and not readable:
+        raise errors[0]
     return games

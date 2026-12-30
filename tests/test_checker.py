@@ -238,3 +238,46 @@ def test_steam_answers_when_gog_fails(add):
             raise stores.StoreError("HTTP 500")
         return web(url)
     assert len(check(game, entry, get)) == 1 and entry["result"]["source"] == "steam"
+
+
+def test_broken_second_lutris_install_doesnt_hide_the_games(tmp_path):
+    good = tmp_path / ".local" / "share" / "lutris"
+    bad = tmp_path / ".var" / "app" / "net.lutris.Lutris" / "data" / "lutris"
+    (good / "games").mkdir(parents=True)
+    bad.mkdir(parents=True)
+    sqlite3.connect(bad / "pga.db").execute("CREATE TABLE other (id)")
+    with pytest.raises(sqlite3.Error):  # nothing readable at all is worth a message
+        lutris.installed_games(tmp_path)
+    with sqlite3.connect(good / "pga.db") as con:
+        con.execute("CREATE TABLE games (id INTEGER, name TEXT, slug TEXT, runner TEXT, directory TEXT, installed INTEGER, configpath TEXT)")
+        con.execute("INSERT INTO games VALUES (1,'Quest','quest','wine','',1,'quest-1')")
+    (good / "games" / "quest-1.yml").write_text("game:\n  exe: /x/game.exe\n")
+    assert [g["name"] for g in lutris.installed_games(tmp_path)] == ["Quest"]
+
+
+def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
+    decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
+    games = [{"key": str(i), "name": f"G{i}", "exe": "", "prefix": ""} for i in range(3)]
+    asked, limited = [], {"G1"}
+
+    def fake(game, entry, *_):
+        if game["name"] in limited:
+            raise stores.RateLimited("HTTP 429")
+        asked.append(game["name"])
+        entry["result"] = {"checked": main.time.time()}
+        return []
+    monkeypatch.setattr(main.checker, "check", fake)
+    monkeypatch.setattr(main, "PAUSE", 0)
+    monkeypatch.setattr(main.Plugin, "_games", staticmethod(lambda: games))
+
+    async def go():
+        plugin = main.Plugin()
+        await plugin._main()
+        await plugin.check_all(skip_recent=True)
+        first = await plugin.get_overview()
+        assert first["error"] and not first["last_check"] and not first["checking"]
+        limited.clear()
+        await plugin.check_all(skip_recent=True)
+        assert asked == ["G0", "G1", "G2"] and (await plugin.get_overview())["last_check"]
+        await plugin._unload()
+    asyncio.run(go())
