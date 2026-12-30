@@ -237,7 +237,7 @@ export default definePlugin(() => {
   onChecked(); // what was found while Steam's interface wasn't running
   return {
     name: PLUGIN_NAME,
-    titleView: <div className={staticClasses.Title}>Otterdated</div>,
+    titleView: <div className={staticClasses.Title}>{PLUGIN_NAME}</div>,
     content: <Panel />,
     icon: <OtterIcon />,
     onDismount: () => removeEventListener("check_finished", onChecked),

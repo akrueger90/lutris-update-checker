@@ -1,6 +1,6 @@
 **Neu in dieser Version**
-- Das Plugin heißt jetzt „Otterdated - Lutris Update Checker“ und hat einen Otter als Icon
-- Deine bisherigen Einstellungen werden beim ersten Start übernommen
+- Das Plugin heißt jetzt nur noch „Otterdated“, damit der Name in Decky auf eine Zeile passt
+- Der Otter ist auch als kleines Icon besser zu erkennen
 
 Prüft die Windows-Spiele aus Lutris auf neue Stände und DLCs. Das Plugin liest nur und ändert nichts an den Spielen.
 
