@@ -25,7 +25,7 @@ interface Game {
   ignored?: boolean;
   result?: Result;
 }
-interface Overview { checking: boolean; error: string; progress: { done?: number; total?: number; name?: string }; last_check: number; games: Game[] }
+interface Overview { problem?: string; checking: boolean; error: string; progress: { done?: number; total?: number; name?: string }; last_check: number; games: Game[] }
 interface News { key: string; name: string; kind: "update" | "dlc"; text: string }
 
 const getOverview = callable<[], Overview>("get_overview");
@@ -34,6 +34,24 @@ const takeNews = callable<[], News[]>("take_news");
 const confirmCurrent = callable<[string], void>("confirm_current");
 const setIgnored = callable<[string, boolean], void>("set_ignored");
 const setSteamId = callable<[string, number], void>("set_steam_id");
+
+/** What the background service wrote down while it started, for when it doesn't answer. */
+async function startLog(): Promise<string> {
+  try {
+    const token = (window as unknown as { deckyAuthToken?: string }).deckyAuthToken ?? "";
+    const response = await fetch("http://127.0.0.1:1337/plugins/Lutris%20Update%20Checker/data/start.log", {
+      headers: { "X-Decky-Auth": token },
+      cache: "no-store",
+    });
+    if (!response.ok) return `[start.log: HTTP ${response.status}]`;
+    const log = (await response.text()).trim();
+    // Python lists where it was with the innermost place first, a normal error has it last
+    const stuck = log.search(/^(Timeout|Fatal Python error)/m);
+    return `[${stuck < 0 ? log.slice(-900) : `${log.slice(0, 60)}… ${log.slice(stuck, stuck + 800)}`}]`;
+  } catch (e) {
+    return `[start.log: ${e}]`;
+  }
+}
 
 const date = (seconds?: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : "?");
 
@@ -103,9 +121,9 @@ function Panel() {
   const [failed, setFailed] = useState("");
   const load = () => {
     // A backend that has crashed never answers
-    const silence = new Promise<never>((_, reject) => setTimeout(() => reject(t("Decky didn't start the plugin's background service, or it has crashed. Restart the device once.")), 15000));
+    const silence = new Promise<never>((_, reject) => setTimeout(async () => reject(`${await startLog()} ${t("Decky didn't start the plugin's background service, or it has crashed. Restart the device once.")}`), 15000));
     Promise.race([getOverview(), silence]).then(
-      (d) => { setData(d); setFailed(""); },
+      (d) => { setData(d.problem ? null : d); setFailed(d.problem ?? ""); },
       (e) => { setData(null); setFailed(e instanceof Error ? e.message : String(e)); },
     );
   };

@@ -299,8 +299,7 @@ def test_plugin_says_why_it_cant_start(monkeypatch):
     def broken(_):
         raise ImportError("no module named ssl")
     monkeypatch.setattr(main.importlib, "import_module", broken)
-    with pytest.raises(RuntimeError, match="no module named ssl"):
-        ask()
+    assert "no module named ssl" in ask()["problem"]
 
 
 def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
@@ -308,5 +307,4 @@ def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
     assert ask()["games"] == []
     monkeypatch.setattr(main, "ANSWER_TIME", 0.1)
     monkeypatch.setattr(update_service.lutris, "installed_games", lambda _: update_service.time.sleep(0.5))
-    with pytest.raises(RuntimeError, match="installed_games|sleep"):
-        ask()
+    assert "sleep" in ask()["problem"]
