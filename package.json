@@ -3,7 +3,7 @@
   "type": "module",
   "version": "0.1.0-test.8",
   "description": "Update and DLC notifications for Lutris games.",
-  "repository": "https://github.com/akrueger90/lutris-update-checker",
+  "repository": "https://github.com/akrueger90/otterdated-lutris-update-checker",
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w"

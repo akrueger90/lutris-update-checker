@@ -7,7 +7,7 @@ import { errorText } from "./backend";
 import { t } from "./i18n";
 import { isNewer, readTestVersion } from "./testVersion";
 
-const LATEST_URL = "https://github.com/akrueger90/lutris-update-checker/releases/download/test/latest.json";
+const LATEST_URL = "https://github.com/akrueger90/otterdated-lutris-update-checker/releases/download/test/latest.json";
 const INSTALL_TYPE_UPDATE = 2;
 
 /** Decky's own connection to its backend. Not part of its plugin API, so it may be missing. */

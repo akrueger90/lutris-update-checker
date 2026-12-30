@@ -6,6 +6,6 @@
   "publish": {
     "tags": ["lutris", "updates", "games"],
     "description": "Tells you when an update or a DLC is out for the Windows games you start with Lutris. Installs nothing.",
-    "image": "https://raw.githubusercontent.com/akrueger90/lutris-update-checker/main/assets/icon.png"
+    "image": "https://raw.githubusercontent.com/akrueger90/otterdated-lutris-update-checker/main/assets/icon.png"
   }
 }
