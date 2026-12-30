@@ -23,6 +23,10 @@ from typing import Any, Dict  # noqa: E402
 
 import decky  # noqa: E402
 
+# Decky puts this folder last. Programs installed on the device come before it then,
+# and on Bazzite Decky's Python finds them, such as Lutris itself or another PyYAML.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py_modules"))
+
 faulthandler.enable(LOG)  # writes down where it was if the whole process crashes
 note("Imports done")
 

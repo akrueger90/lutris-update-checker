@@ -1,6 +1,5 @@
-**Neu in 0.1.0-test.5**
-- Das Plugin erkennt Antworten, die beim falschen Aufruf ankommen oder verloren gehen, und fragt von selbst noch einmal nach. Vorher stürzte die Anzeige dabei ab oder blieb leer
-- Klappt es trotzdem nicht, steht der Grund im Plugin
+**Neu in 0.1.0-test.6**
+- Der Hintergrunddienst startet jetzt auch auf Geräten wie Bazzite, auf denen Lutris als Systempaket installiert ist. Vorher lud das Plugin versehentlich Teile von Lutris statt seiner eigenen Datei
 
 Prüft die Windows-Spiele aus Lutris auf neue Stände und DLCs. Das Plugin liest nur und ändert nichts an den Spielen.
 

@@ -9,7 +9,7 @@ from uuid import uuid4
 import decky
 
 import checker
-import lutris
+import lutris_library
 from stores import Gog, RateLimited, Steam, StoreError
 
 INTERVAL = 24 * 3600
@@ -61,7 +61,7 @@ class Service:
 
     @staticmethod
     def _games() -> List[Dict[str, str]]:
-        return lutris.installed_games(Path(decky.DECKY_USER_HOME))
+        return lutris_library.installed_games(Path(decky.DECKY_USER_HOME))
 
     def _entry(self, key: str) -> Dict[str, Any]:
         return self._state["games"].setdefault(key, {})

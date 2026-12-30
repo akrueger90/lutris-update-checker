@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 import struct
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -23,7 +24,7 @@ sys.modules["decky"] = decky
 
 import checker  # noqa: E402
 import game_files  # noqa: E402
-import lutris  # noqa: E402
+import lutris_library  # noqa: E402
 import main  # noqa: E402
 import pe_version  # noqa: E402
 import stores  # noqa: E402
@@ -250,12 +251,12 @@ def test_broken_second_lutris_install_doesnt_hide_the_games(tmp_path):
     bad.mkdir(parents=True)
     sqlite3.connect(bad / "pga.db").execute("CREATE TABLE other (id)")
     with pytest.raises(sqlite3.Error):  # nothing readable at all is worth a message
-        lutris.installed_games(tmp_path)
+        lutris_library.installed_games(tmp_path)
     with sqlite3.connect(good / "pga.db") as con:
         con.execute("CREATE TABLE games (id INTEGER, name TEXT, slug TEXT, runner TEXT, directory TEXT, installed INTEGER, configpath TEXT)")
         con.execute("INSERT INTO games VALUES (1,'Quest','quest','wine','',1,'quest-1')")
     (good / "games" / "quest-1.yml").write_text("game:\n  exe: /x/game.exe\n")
-    assert [g["name"] for g in lutris.installed_games(tmp_path)] == ["Quest"]
+    assert [g["name"] for g in lutris_library.installed_games(tmp_path)] == ["Quest"]
 
 
 def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
@@ -310,5 +311,19 @@ def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
     assert ask()["value"]["games"] == [] and "Unknown" in ask("stop")["problem"]
     monkeypatch.setattr(main, "ANSWER_TIME", 0.1)
-    monkeypatch.setattr(update_service.lutris, "installed_games", lambda _: update_service.time.sleep(0.5))
+    monkeypatch.setattr(update_service.lutris_library, "installed_games", lambda _: update_service.time.sleep(0.5))
     assert "sleep" in ask()["problem"]
+
+
+def test_installed_programs_dont_replace_the_plugins_modules(tmp_path):
+    """Bazzite has Lutris installed as a Python package, which Decky's Python finds as well."""
+    names = [p.stem for p in (ROOT / "py_modules").iterdir() if p.name != "__pycache__"]
+    assert "lutris" not in names
+    for name in names:
+        (tmp_path / f"{name}.py").write_text("raise ImportError('the wrong one')")
+    (tmp_path / "decky.py").write_text("import logging\nlogger = logging.getLogger()")
+    code = (f"import sys; sys.path[:0] = [{str(tmp_path)!r}]; sys.path.append({str(ROOT / 'py_modules')!r})\n"
+            f"import importlib.util as u; s = u.spec_from_file_location('_', {str(ROOT / 'main.py')!r})\n"
+            "m = u.module_from_spec(s); s.loader.exec_module(m); import update_service, yaml; print(yaml.__file__)")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert str(ROOT) in done.stdout, done.stderr

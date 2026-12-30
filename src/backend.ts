@@ -36,8 +36,8 @@ const GIVE_UP = 16000;
 let count = 0;
 
 /**
- * Asks the plugin's background service. With Decky 4.0.0, answers were seen to get lost
- * or to arrive at another call, so it checks whose answer it is and asks again if needed.
+ * Asks the plugin's background service. Checks that the answer belongs to the question,
+ * and asks again if there is none, for example while the service is still starting.
  */
 function ask<T>(method: string, ...args: unknown[]): Promise<T> {
   const token = `${Date.now()}-${++count}`;
