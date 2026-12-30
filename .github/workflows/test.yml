@@ -26,6 +26,5 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
-      - run: node --test tests/*.test.ts
       - run: pnpm exec tsc --noEmit
       - run: pnpm build

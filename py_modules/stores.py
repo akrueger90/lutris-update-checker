@@ -1,14 +1,12 @@
-"""Asks Steam and GOG what the newest version of a game is, and which DLCs there are."""
+"""Asks Steam what the newest version of a game is, and which DLCs there are."""
 import http.client
 import json
 import os
 import re
 import ssl
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, TypedDict
 
 Fetch = Callable[[str], Any]
@@ -116,29 +114,3 @@ class Steam:
             if _PATCH.search(item["title"]) or "patchnotes" in (item.get("tags") or []):
                 return {"title": item["title"], "date": int(item["date"])}
         return None
-
-
-class Gog:
-    def __init__(self, get: Fetch = fetch):
-        self.get = get
-
-    def builds(self, product: str) -> List[Dict[str, Any]]:
-        """Published builds as { id, version, date }, newest first."""
-        found = self.get(f"https://content-system.gog.com/products/{product}/os/windows/builds?generation=2")
-        builds = [
-            {"id": str(b["build_id"]), "version": b.get("version_name") or "", "date": _date(b["date_published"])}
-            for b in (found or {}).get("items") or [] if b.get("public", True) and not b.get("branch")
-        ]
-        return sorted(builds, key=lambda b: b["date"], reverse=True)
-
-    def dlcs(self, product: str) -> List[Dlc]:
-        found = self.get(f"https://api.gog.com/products/{product}?expand=expanded_dlcs")
-        return [
-            {"id": str(d["id"]), "name": d["title"],
-             "released": not d.get("is_pre_order") and _date(d.get("release_date") or "1970-01-01") <= time.time()}
-            for d in (found or {}).get("expanded_dlcs") or []
-        ]
-
-
-def _date(text: str) -> int:
-    return int(datetime.fromisoformat(text[:19]).replace(tzinfo=timezone.utc).timestamp())

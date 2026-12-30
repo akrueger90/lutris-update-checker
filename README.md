@@ -8,20 +8,16 @@
 
 A Decky plugin that tells you in Steam when a Windows game you start with Lutris has an update or a new DLC. It only reads. You install the updates yourself.
 
-> **Test version.** So far tested mostly with made-up games.
-
 ### Install
 
 1. Turn on **Developer mode** in Decky's settings.
-2. Under **Developer**, enter this address at **Install Plugin from URL**. It always leads to the newest test version:
+2. Under **Developer**, enter this address at **Install Plugin from URL**. It always leads to the newest version:
 
    ```
-   github.com/akrueger90/otterdated-lutris-update-checker/releases/download/test/Otterdated.zip
+   github.com/akrueger90/otterdated-lutris-update-checker/releases/latest/download/Otterdated.zip
    ```
 
-The plugin used to be called "Lutris Update Checker". Otterdated takes over its settings at the first start.
-
-To update, press **Update plugin** at the very bottom of the plugin.
+To update, install it from the same address again. Your settings stay.
 
 ### How it works
 
@@ -33,26 +29,22 @@ To update, press **Update plugin** at the very bottom of the plugin.
 - If a game can't be checked, the reason is shown with the game, and the plugin tries again later.
 - If the plugin can't find a game for certain, you choose it yourself. You can search for another title or the number on Steam. For games the comparison doesn't suit, such as old DVD editions, press **Don't check this game**.
 
-For this, the names and Steam numbers of your games are sent to Steam, GOG and the unofficial service [api.steamcmd.net](https://www.steamcmd.net).
+For this, the names and Steam numbers of your games are sent to Steam and the unofficial service [api.steamcmd.net](https://www.steamcmd.net).
 
 ## Deutsch
 
 Ein Decky-Plugin, das in Steam Bescheid gibt, wenn es für Windows-Spiele aus Lutris ein Update oder einen neuen DLC gibt. Es liest nur. Updates installierst du selbst.
 
-> **Testversion.** Bisher vor allem mit erfundenen Spielen getestet.
-
 ### Installieren
 
 1. In den Decky-Einstellungen den **Entwicklermodus** einschalten.
-2. Unter **Entwickler** bei **Plugin von URL installieren** diese Adresse eingeben. Sie führt immer zur neuesten Testversion:
+2. Unter **Entwickler** bei **Plugin von URL installieren** diese Adresse eingeben. Sie führt immer zur neuesten Version:
 
    ```
-   github.com/akrueger90/otterdated-lutris-update-checker/releases/download/test/Otterdated.zip
+   github.com/akrueger90/otterdated-lutris-update-checker/releases/latest/download/Otterdated.zip
    ```
 
-Vorher hieß das Plugin „Lutris Update Checker“. Beim ersten Start übernimmt Otterdated dessen Einstellungen.
-
-Aktualisieren: ganz unten im Plugin auf **Plugin aktualisieren** drücken.
+Zum Aktualisieren installierst du es noch einmal von derselben Adresse. Deine Einstellungen bleiben erhalten.
 
 ### So funktioniert es
 
@@ -64,4 +56,4 @@ Aktualisieren: ganz unten im Plugin auf **Plugin aktualisieren** drücken.
 - Klappt die Prüfung bei einzelnen Spielen nicht, steht der Grund beim Spiel, und das Plugin versucht es später noch einmal.
 - Findet das Plugin ein Spiel nicht eindeutig, wählst du es selbst aus. Dafür kannst du nach einem anderen Titel oder der Steam-Nummer suchen. Spiele, für die der Vergleich nicht passt, etwa alte DVD-Fassungen, lassen sich mit **Dieses Spiel nicht prüfen** abschalten.
 
-Dafür gehen die Namen und Steam-Nummern der Spiele an Steam, GOG und den inoffiziellen Dienst [api.steamcmd.net](https://www.steamcmd.net).
+Dafür gehen die Namen und Steam-Nummern der Spiele an Steam und den inoffiziellen Dienst [api.steamcmd.net](https://www.steamcmd.net).

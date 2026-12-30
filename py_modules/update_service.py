@@ -2,7 +2,6 @@ import asyncio
 import copy
 import json
 import os
-import shutil
 import time
 from pathlib import Path
 from typing import Any, Coroutine, Dict, List
@@ -14,7 +13,7 @@ import checker
 import lutris_library
 from checker import Entry, News
 from lutris_library import Game
-from stores import Gog, RateLimited, Steam
+from stores import RateLimited, Steam
 
 INTERVAL = 24 * 3600
 RECENT = 20 * 3600  # a check that was cut short goes on with the games it is still missing
@@ -34,7 +33,6 @@ def _within(seconds: float, stamp: float) -> bool:
 class Service:
     async def start(self) -> None:
         self._file = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "games.json"
-        self._take_over()
         self._state: Dict[str, Any] = self._load()
         self._error = ""  # why the last check stopped early
         self._retries = 0
@@ -46,17 +44,6 @@ class Service:
     async def stop(self) -> None:
         for task in (self._loop_task, *self._checks):
             task.cancel()
-
-    def _take_over(self) -> None:
-        """Up to 0.1.0-test.7 the plugin had another name, so its data is in another folder."""
-        old = self._file.parent.parent / "LutrisUpdateChecker" / self._file.name
-        if self._file.exists() or not old.is_file():
-            return
-        try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(old, self._file)
-        except OSError:
-            decky.logger.exception("Can't take over %s", old)
 
     def _load(self) -> Dict[str, Any]:
         try:
@@ -213,7 +200,7 @@ class Service:
             entry.pop("problem", None)
             news: List[News] = []
             try:
-                news = await asyncio.to_thread(checker.check, game, entry, Steam(), Gog())
+                news = await asyncio.to_thread(checker.check, game, entry, Steam())
             except OSError:
                 # Keep the last answer
                 entry = {**before, "problem": NO_FILES}

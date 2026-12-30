@@ -1,7 +1,7 @@
 {
   "name": "otterdated",
   "type": "module",
-  "version": "0.1.0-test.10",
+  "version": "0.1.0",
   "description": "Update and DLC notifications for Lutris games.",
   "repository": "https://github.com/akrueger90/otterdated-lutris-update-checker",
   "scripts": {

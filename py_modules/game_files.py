@@ -1,5 +1,4 @@
-"""What the files of an installed game say about its version and where it is from."""
-import json
+"""What the files of an installed game say about its version and which one it is on Steam."""
 import os
 import re
 from pathlib import Path
@@ -21,9 +20,6 @@ class Files(TypedDict):
     built: Optional[int]
     files_date: int
     steam_id: Optional[int]
-    gog_id: Optional[str]
-    gog_build: Optional[str]
-    gog_dlcs: List[str]
 
 
 def game_folder(exe: str, prefix: str) -> Path:
@@ -60,7 +56,6 @@ def inspect(exe: str, prefix: str = "") -> Files:
     alone = folder.name.lower() in _SHARED or str(folder) == prefix
     newest = os.stat(exe).st_mtime
     steam_id = None
-    gog: Dict[str, Dict[str, Any]] = {}
     unity = False
     for root, name in () if alone else _walk(folder, prefix):
         lower = name.lower()
@@ -71,16 +66,12 @@ def inspect(exe: str, prefix: str = "") -> Files:
                 # 480 is Valve's example game, used as a stand-in
                 if match and match[1] != "480":
                     steam_id = int(match[1])
-            elif re.fullmatch(r"goggame-\d+\.info", lower):
-                info = json.loads(Path(path).read_text("utf-8-sig"))
-                gog[str(info["gameId"])] = info
             elif lower == "unityplayer.dll":
                 unity = True
             if lower.endswith(_GAME_FILES):
                 newest = max(newest, os.stat(path).st_mtime)
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    main = next((i for g, i in gog.items() if str(i.get("rootGameId", g)) == g), None)
     program = pe_version.read(exe)
     return {
         "version": program["version"],
@@ -89,7 +80,4 @@ def inspect(exe: str, prefix: str = "") -> Files:
         "built": program["built"],
         "files_date": int(newest),
         "steam_id": steam_id,
-        "gog_id": str(main["gameId"]) if main else None,
-        "gog_build": str(main["buildId"]) if main and main.get("buildId") else None,
-        "gog_dlcs": [g for g, i in gog.items() if i is not main],
     }

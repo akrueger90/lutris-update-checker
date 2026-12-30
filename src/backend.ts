@@ -4,15 +4,13 @@ import { t } from "./i18n";
 
 export interface Result {
   status: "update" | "maybe" | "current" | "unknown";
-  source: "steam" | "gog" | null;
+  source: "steam" | null;
   installed: string | null;
   files_date: number;
   build?: string | null;
-  latest?: string | null;
   latest_date?: number | null;
   notes?: { title: string; date: number } | null;
   steam_name?: string | null;
-  dlcs?: string[];
   dlc_count?: number;
   dlc_problem?: string;
 }

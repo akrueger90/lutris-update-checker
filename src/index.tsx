@@ -8,7 +8,6 @@ import {
 } from "./backend";
 import { locale, t } from "./i18n";
 import { OtterIcon } from "./OtterIcon";
-import { PluginUpdate } from "./PluginUpdate";
 
 const date = (seconds?: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString(locale()) : "?");
 
@@ -41,10 +40,9 @@ function describe({ result: r, problem, exe }: Game): string {
   lines.push(`${t("Installed")}: ${r.installed ? `${r.installed}, ` : ""}${t("files from")} ${date(r.files_date)}`);
   lines.push(r.status === "unknown"
     ? t("Steam doesn't say how new this game is.")
-    : `${r.source === "gog" ? "GOG" : "Steam"}: ${r.latest ? `${r.latest}, ` : ""}${t("build from")} ${date(r.latest_date)}`);
+    : `Steam: ${t("build from")} ${date(r.latest_date)}`);
   if (r.notes) lines.push(`${t("Latest patch notes")}: ${r.notes.title} (${date(r.notes.date)})`);
   if (r.status === "maybe") lines.push(t("The program is much older than the build on Steam. Better have a look."));
-  if (r.dlcs?.length) lines.push(`${t("DLCs not installed")}: ${r.dlcs.join(", ")}`);
   if (r.dlc_count) lines.push(`${t("DLCs on Steam")}: ${r.dlc_count}`);
   if (r.dlc_problem) lines.push(`${t("Its DLCs couldn't be looked up")}: ${r.dlc_problem}`);
   return lines.join("\n");
@@ -100,24 +98,20 @@ function GameDialog({ game, changed, closeModal }: { game: Game; changed: () => 
           {t("I have the newest version")}
         </ButtonItem>
       )}
-      {result?.source !== "gog" && (
-        <>
-          {options.length > 0 && (
-            <DropdownItem
-              label={t("Game on Steam")}
-              strDefaultLabel={t("Choose…")}
-              rgOptions={options}
-              selectedOption={game.steam_id}
-              disabled={busy}
-              onChange={(o) => decide(() => setSteamId(game.key, o.data))}
-            />
-          )}
-          <TextField label={t("Title or number on Steam")} value={title} onChange={(e) => setTitle(e.target.value)} />
-          <ButtonItem layout="below" disabled={busy || !title.trim()} onClick={search}>
-            {busy ? t("Searching…") : t("Search on Steam")}
-          </ButtonItem>
-        </>
+      {options.length > 0 && (
+        <DropdownItem
+          label={t("Game on Steam")}
+          strDefaultLabel={t("Choose…")}
+          rgOptions={options}
+          selectedOption={game.steam_id}
+          disabled={busy}
+          onChange={(o) => decide(() => setSteamId(game.key, o.data))}
+        />
       )}
+      <TextField label={t("Title or number on Steam")} value={title} onChange={(e) => setTitle(e.target.value)} />
+      <ButtonItem layout="below" disabled={busy || !title.trim()} onClick={search}>
+        {busy ? t("Searching…") : t("Search on Steam")}
+      </ButtonItem>
       <ButtonItem layout="below" disabled={busy} onClick={() => decide(() => setIgnored(game.key, !game.ignored))}>
         {game.ignored ? t("Check this game again") : t("Don't check this game")}
       </ButtonItem>
@@ -233,7 +227,6 @@ function Panel() {
           </PanelSection>
         );
       })}
-      <PluginUpdate />
     </>
   );
 }

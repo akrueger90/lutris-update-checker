@@ -95,18 +95,11 @@ class Web:
             return {"response": {"store_items": [
                 {"id": i, "success": 1, "type": 11 if i in self.music else 4, "name": f"DLC {i}",
                  "release": {"is_coming_soon": True} if i in self.soon else {}} for i in ids]}}
-        if "content-system" in url:
-            return {"items": [
-                {"build_id": "b2", "version_name": "1.3", "date_published": "2026-05-02T10:00:00+0000", "public": True, "branch": None},
-                {"build_id": "beta", "version_name": "2.0", "date_published": "2026-06-02T10:00:00+0000", "public": True, "branch": "beta"},
-                {"build_id": "b1", "version_name": "1.2", "date_published": "2026-01-02T10:00:00+0000", "public": True, "branch": None}]}
-        if "api.gog.com" in url:
-            return {"expanded_dlcs": [{"id": 21, "title": "Owned"}, {"id": 22, "title": "Missing"}]}
         raise AssertionError(url)
 
 
 def check(game, entry, web):
-    return checker.check(game, entry, stores.Steam(web), stores.Gog(web), NOW)
+    return checker.check(game, entry, stores.Steam(web), NOW)
 
 
 def test_reads_version_and_date_from_exe(add):
@@ -173,16 +166,6 @@ def test_steam_appid_file_wins_over_search(add):
     assert game_files.inspect(game["exe"])["steam_id"] == 1234
 
 
-def test_gog_compares_builds(add):
-    game, entry = add(age=1), {}
-    folder = Path(game["exe"]).parent
-    for gid, extra in (("20", {"buildId": "b1"}), ("21", {})):
-        (folder / f"goggame-{gid}.info").write_text(json.dumps({"gameId": gid, "rootGameId": "20", **extra}))
-    news = check(game, entry, Web())
-    assert [(n["kind"], n["text"]) for n in news] == [("update", "1.3")]
-    assert entry["result"]["installed"] == "1.2" and entry["result"]["dlcs"] == ["Missing"]
-
-
 def test_missing_drive_keeps_last_answer(add, serve):
     game, entry = add(), {"result": {"status": "update"}}
     os.unlink(game["exe"])
@@ -224,7 +207,6 @@ def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "settings")
     web = Web()
     monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
-    monkeypatch.setattr(update_service, "Gog", lambda: stores.Gog(web))
 
     async def go():
         plugin = update_service.Service()
@@ -253,26 +235,6 @@ def test_patch_notes_without_the_tag_and_no_previews():
     assert steam.patch_notes(7)["title"] == "Patch 2.51 hits Quest!"
 
 
-def test_steam_answers_when_gog_fails(add):
-    game, entry, web = add(), {}, Web()
-    (Path(game["exe"]).parent / "goggame-20.info").write_text(json.dumps({"gameId": "20", "buildId": "b1"}))
-    web.down = "gog.com"
-    assert len(check(game, entry, web)) == 1 and entry["result"]["source"] == "steam"
-    web.down = ""
-    assert check(game, entry, web) == [] and entry["result"]["source"] == "gog"  # it's the same update
-    web.down = "content-system"
-    with pytest.raises(stores.StoreError):  # GOG knows the game, so its last answer stays
-        check(game, entry, web)
-
-
-def test_gog_result_counts_without_its_dlcs(add):
-    game, entry, web = add(age=1), {}, Web()
-    (Path(game["exe"]).parent / "goggame-20.info").write_text(json.dumps({"gameId": "20", "buildId": "b1"}))
-    web.down = "api.gog.com"
-    assert [n["kind"] for n in check(game, entry, web)] == ["update"]
-    assert entry["result"]["source"] == "gog" and entry["result"]["dlc_problem"]
-
-
 def test_dlc_announced_before_the_first_look_is_told_when_it_is_out(add):
     game, entry, web = add(age=5), {}, Web(dlcs=[11])
     web.soon = {11}
@@ -281,8 +243,8 @@ def test_dlc_announced_before_the_first_look_is_told_when_it_is_out(add):
     assert [n["text"] for n in check(game, entry, web)] == ["DLC 11"]
 
 
-def test_older_versions_remembered_announced_dlcs_as_known(add):
-    game, entry, web = add(age=5), {"known_dlcs": {"steam": ["11"]}}, Web(dlcs=[11])
+def test_known_dlc_that_is_withdrawn_and_announced_again_is_told(add):
+    game, entry, web = add(age=5), {"known_dlcs": ["11"]}, Web(dlcs=[11])
     web.soon = {11}
     check(game, entry, web)
     web.soon = set()
@@ -320,7 +282,6 @@ def serve(tmp_path, monkeypatch):
     def run(games, web, work):
         decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
         monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
-        monkeypatch.setattr(update_service, "Gog", lambda: stores.Gog(web))
         monkeypatch.setattr(update_service, "PAUSE", 0)
         monkeypatch.setattr(update_service.Service, "_games", staticmethod(lambda: list(games)))
 
@@ -440,21 +401,6 @@ def test_damaged_state_is_kept_aside(tmp_path, serve):
         assert (await service.get_overview())["games"] == []
     serve([], Web(), go)
     assert (tmp_path / "s" / "games.broken").read_text() == '{"games": '
-
-
-def test_takes_over_the_data_from_before_the_new_name(tmp_path, serve):
-    (tmp_path / "LutrisUpdateChecker").mkdir()
-    old = tmp_path / "LutrisUpdateChecker" / "games.json"
-    old.write_text(json.dumps({"games": {"native:1": {"ignored": True}}, "last_check": 5, "news": []}))
-
-    async def ignored(service):
-        assert service._entry("native:1")["ignored"]
-        await service.set_ignored("native:1", False)
-
-    async def changed(service):
-        assert not service._entry("native:1")["ignored"]
-    serve([], Web(), ignored)
-    serve([], Web(), changed)
 
 
 def test_panel_knows_the_text_about_missing_files():
