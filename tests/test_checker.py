@@ -27,6 +27,7 @@ import lutris  # noqa: E402
 import main  # noqa: E402
 import pe_version  # noqa: E402
 import stores  # noqa: E402
+import update_service  # noqa: E402
 
 DAY = 86400
 NOW = 1_790_000_000
@@ -201,22 +202,22 @@ def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
     (data / "games" / "quest-1.yml").write_text(f"game:\n  exe: {game['exe']}\n")
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "settings")
     web = Web()
-    monkeypatch.setattr(main, "Steam", lambda: stores.Steam(web))
-    monkeypatch.setattr(main, "Gog", lambda: stores.Gog(web))
+    monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
+    monkeypatch.setattr(update_service, "Gog", lambda: stores.Gog(web))
 
     async def go():
-        plugin = main.Plugin()
-        await plugin._main()
+        plugin = update_service.Service()
+        await plugin.start()
         await plugin.check_all()
         overview = await plugin.get_overview()
         assert [g["name"] for g in overview["games"]] == ["Quest"] and overview["last_check"]
-        await plugin._unload()
-        again = main.Plugin()  # news survive a restart, and are handed out once
-        await again._main()
+        await plugin.stop()
+        again = update_service.Service()  # news survive a restart, and are handed out once
+        await again.start()
         assert len(await again.take_news()) == 1 and await again.take_news() == []
         await again.confirm_current("native:1")
         assert (await again.get_overview())["games"][0]["result"]["status"] == "current"
-        await again._unload()
+        await again.stop()
     asyncio.run(go())
     assert json.loads((tmp_path / "settings" / "games.json").read_text())["games"]["native:1"]["steam_id"] == 7
 
@@ -264,20 +265,48 @@ def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
         if game["name"] in limited:
             raise stores.RateLimited("HTTP 429")
         asked.append(game["name"])
-        entry["result"] = {"checked": main.time.time()}
+        entry["result"] = {"checked": update_service.time.time()}
         return []
-    monkeypatch.setattr(main.checker, "check", fake)
-    monkeypatch.setattr(main, "PAUSE", 0)
-    monkeypatch.setattr(main.Plugin, "_games", staticmethod(lambda: games))
+    monkeypatch.setattr(update_service.checker, "check", fake)
+    monkeypatch.setattr(update_service, "PAUSE", 0)
+    monkeypatch.setattr(update_service.Service, "_games", staticmethod(lambda: games))
 
     async def go():
-        plugin = main.Plugin()
-        await plugin._main()
+        plugin = update_service.Service()
+        await plugin.start()
         await plugin.check_all(skip_recent=True)
         first = await plugin.get_overview()
         assert first["error"] and not first["last_check"] and not first["checking"]
         limited.clear()
         await plugin.check_all(skip_recent=True)
         assert asked == ["G0", "G1", "G2"] and (await plugin.get_overview())["last_check"]
-        await plugin._unload()
+        await plugin.stop()
     asyncio.run(go())
+
+
+def ask(plugin_method="get_overview"):
+    async def go():
+        plugin = main.Plugin()
+        await plugin._main()
+        try:
+            return await getattr(plugin, plugin_method)()
+        finally:
+            await plugin._unload()
+    return asyncio.run(go())
+
+
+def test_plugin_says_why_it_cant_start(monkeypatch):
+    def broken(_):
+        raise ImportError("no module named ssl")
+    monkeypatch.setattr(main.importlib, "import_module", broken)
+    with pytest.raises(RuntimeError, match="no module named ssl"):
+        ask()
+
+
+def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
+    decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
+    assert ask()["games"] == []
+    monkeypatch.setattr(main, "ANSWER_TIME", 0.1)
+    monkeypatch.setattr(update_service.lutris, "installed_games", lambda _: update_service.time.sleep(0.5))
+    with pytest.raises(RuntimeError, match="installed_games|sleep"):
+        ask()

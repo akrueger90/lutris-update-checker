@@ -1,177 +1,82 @@
+"""What Decky starts. Does as little as possible itself, so that it can always say what went wrong."""
 import asyncio
-import json
-import os
-import time
-from pathlib import Path
+import importlib
+import sys
+import traceback
 from typing import Any, Dict, List
 
 import decky
 
-import checker
-import lutris
-from stores import Gog, RateLimited, Steam, StoreError
-
-INTERVAL = 24 * 3600
-RECENT = 20 * 3600  # a check that was cut short goes on with the games it is still missing
-PAUSE = 2.0  # seconds between games, to go easy on the stores
+ANSWER_TIME = 10  # the panel gives up after 15 seconds
 
 
 class Plugin:
     async def _main(self) -> None:
-        self._file = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "games.json"
-        self._state: Dict[str, Any] = self._load()
-        self._checking = False
-        self._error = ""
-        self._progress: Dict[str, Any] = {}
-        self._tasks: set = set()
-        self._loop_task = asyncio.create_task(self._loop())
+        self._service: Any = None
+        self._problem = ""
+        self._starting = asyncio.create_task(self._start())
+
+    async def _start(self) -> None:
+        try:
+            # In a thread, so that Decky gets an answer even if this never finishes
+            module = await asyncio.to_thread(importlib.import_module, "update_service")
+            service = module.Service()
+            await service.start()
+            self._service = service
+        except Exception:
+            self._problem = traceback.format_exc()
+            decky.logger.error("The service can't start:\n%s", self._problem)
 
     async def _unload(self) -> None:
-        for task in (self._loop_task, *self._tasks):
-            task.cancel()
+        self._starting.cancel()
+        if self._service:
+            await self._service.stop()
 
-    def _start(self, work: Any) -> None:
-        """Run in the background. Asyncio itself forgets tasks nobody holds on to."""
-        task = asyncio.create_task(work)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    def _load(self) -> Dict[str, Any]:
+    async def _call(self, method: str, *args: Any) -> Any:
+        async def answer() -> Any:
+            await asyncio.shield(self._starting)
+            if self._problem:
+                raise RuntimeError(_end_of(self._problem))
+            return await getattr(self._service, method)(*args)
         try:
-            state = json.loads(self._file.read_text("utf-8"))
-            return {"games": dict(state["games"]), "last_check": state["last_check"], "news": list(state["news"])}
-        except (OSError, ValueError, KeyError, TypeError):
-            return {"games": {}, "last_check": 0, "news": []}
-
-    def _save(self) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._state), "utf-8")
-        os.replace(tmp, self._file)
-
-    async def _loop(self) -> None:
-        await asyncio.sleep(60)  # let Steam start and the network connect
-        while True:
-            if time.time() - self._state["last_check"] >= INTERVAL:
-                await self.check_all(skip_recent=True)
-            # Short, because a sleeping Deck doesn't count the time
-            await asyncio.sleep(1800)
-
-    @staticmethod
-    def _games() -> List[Dict[str, str]]:
-        return lutris.installed_games(Path(decky.DECKY_USER_HOME))
-
-    def _entry(self, key: str) -> Dict[str, Any]:
-        return self._state["games"].setdefault(key, {})
-
-    @staticmethod
-    def _is_recent(entry: Dict[str, Any]) -> bool:
-        return time.time() - (entry.get("result") or {}).get("checked", 0) < RECENT
-
-    async def _check(self, games: List[Dict[str, str]], skip_recent: bool = False) -> bool:
-        """Check games one after the other. False if it had to stop early."""
-        if self._checking:
-            return False
-        self._checking = True
-        self._error = ""
-        done = True
-        asked = False
-        try:
-            for i, game in enumerate(games):
-                entry = self._entry(game["key"])
-                # Lutris gives the number of a removed game to a new one
-                if entry.get("name") not in (None, game["name"]):
-                    entry.clear()
-                entry["name"] = game["name"]
-                self._progress = {"done": i, "total": len(games), "name": game["name"]}
-                if entry.get("ignored") or skip_recent and self._is_recent(entry):
-                    continue
-                await decky.emit("game_checked")
-                if asked:
-                    await asyncio.sleep(PAUSE)
-                asked = True
-                try:
-                    news = await asyncio.to_thread(checker.check, game, entry, Steam(), Gog())
-                except RateLimited as e:
-                    self._error, done = str(e), False
-                    break
-                except StoreError as e:
-                    self._error, done = str(e), False
-                    continue
-                except Exception:
-                    decky.logger.exception("Checking %s failed", game["name"])
-                    continue
-                self._state["news"] += news
-                self._save()
-        finally:
-            self._checking = False
-            self._progress = {}
-        if self._error:
-            decky.logger.warning("Not all games could be checked: %s", self._error)
-        self._save()
-        await decky.emit("check_finished")
-        return done
-
-    async def check_all(self, skip_recent: bool = False) -> None:
-        try:
-            games = await asyncio.to_thread(self._games)
+            return await asyncio.wait_for(answer(), ANSWER_TIME)
+        except asyncio.TimeoutError:
+            where = _where_threads_are()
+            decky.logger.error("%s takes too long:\n%s", method, where)
+            raise RuntimeError(f"{method}: > {ANSWER_TIME} s. {_end_of(where)}") from None
         except Exception:
-            decky.logger.exception("Can't read the Lutris library")
-            await decky.emit("check_finished")
-            return
-        if await self._check(games, skip_recent):
-            self._state["last_check"] = time.time()
-            self._save()
-            await decky.emit("game_checked")  # so that the panel shows the new date
-
-    async def start_check(self) -> None:
-        """Check now, without making the panel wait for it."""
-        self._start(self.check_all())
+            decky.logger.exception("%s failed", method)
+            raise
 
     async def get_overview(self) -> Dict[str, Any]:
-        games = await asyncio.to_thread(self._games)
-        return {
-            "checking": self._checking, "error": self._error, "progress": self._progress,
-            "last_check": self._state["last_check"],
-            "games": [
-                {**{k: v for k, v in self._state["games"].get(g["key"], {}).items()
-                    if k in ("steam_id", "candidates", "ignored", "result")}, "key": g["key"], "name": g["name"]}
-                for g in games
-            ],
-        }
+        return await self._call("get_overview")
+
+    async def start_check(self) -> None:
+        await self._call("start_check")
 
     async def take_news(self) -> List[Dict[str, Any]]:
-        """What to notify the user about. Each item is handed out once."""
-        news, self._state["news"] = self._state["news"], []
-        if news:
-            self._save()
-        return news
+        return await self._call("take_news")
 
     async def confirm_current(self, key: str) -> None:
-        """The user says that the newest build is the installed one."""
-        entry = self._entry(key)
-        result = entry.get("result")
-        if result and result.get("build"):
-            entry["confirmed"] = result["build"]
-            result["status"] = "current"
-            self._save()
+        await self._call("confirm_current", key)
 
     async def set_ignored(self, key: str, ignored: bool) -> None:
-        self._entry(key)["ignored"] = ignored
-        self._save()
+        await self._call("set_ignored", key, ignored)
 
     async def set_steam_id(self, key: str, appid: int) -> None:
-        """The user has chosen which game on Steam this is."""
-        entry = self._entry(key)
-        for old in ("confirmed", "known_dlcs", "told_build", "result"):
-            entry.pop(old, None)
-        entry["steam_id"] = int(appid)
-        self._save()
-        game = next((g for g in await asyncio.to_thread(self._games) if g["key"] == key), None)
-        if game:
-            self._start(self._check_when_free(game))
+        await self._call("set_steam_id", key, appid)
 
-    async def _check_when_free(self, game: Dict[str, str]) -> None:
-        while self._checking:
-            await asyncio.sleep(1)
-        await self._check([game])
+
+def _end_of(text: str) -> str:
+    """The part of a traceback that says the most, short enough for the panel."""
+    return " | ".join(line.strip() for line in text.strip().splitlines()[-6:])[-500:]
+
+
+def _where_threads_are() -> str:
+    """The code each thread but this one is stuck in."""
+    here = sys._getframe()
+    return "".join(
+        "".join(traceback.format_stack(frame)[-3:]) for frame in sys._current_frames().values()
+        if frame is not here and "update_service" in "".join(traceback.format_stack(frame))
+        or frame is not here and "importlib" in "".join(traceback.format_stack(frame)[-3:])
+    ) or "No thread is working on it."

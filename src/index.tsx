@@ -103,7 +103,7 @@ function Panel() {
   const [failed, setFailed] = useState("");
   const load = () => {
     // A backend that has crashed never answers
-    const silence = new Promise<never>((_, reject) => setTimeout(() => reject(t("The plugin's background service doesn't answer.")), 15000));
+    const silence = new Promise<never>((_, reject) => setTimeout(() => reject(t("Decky didn't start the plugin's background service, or it has crashed. Restart the device once.")), 15000));
     Promise.race([getOverview(), silence]).then(
       (d) => { setData(d); setFailed(""); },
       (e) => { setData(null); setFailed(e instanceof Error ? e.message : String(e)); },

@@ -1,7 +1,7 @@
 {
   "name": "lutris-update-checker",
   "type": "module",
-  "version": "0.1.0-test.2",
+  "version": "0.1.0-test.3",
   "description": "Update and DLC notifications for Lutris games.",
   "scripts": {
     "build": "rollup -c",
