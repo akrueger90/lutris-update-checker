@@ -19,14 +19,16 @@ import asyncio  # noqa: E402
 import faulthandler  # noqa: E402
 import importlib  # noqa: E402
 import traceback  # noqa: E402
-from typing import Any, Dict, List  # noqa: E402
+from typing import Any, Dict  # noqa: E402
 
 import decky  # noqa: E402
 
 faulthandler.enable(LOG)  # writes down where it was if the whole process crashes
 note("Imports done")
 
-ANSWER_TIME = 10  # the panel gives up after 15 seconds
+ANSWER_TIME = 10  # the panel gives up after 16 seconds
+# All of them can be asked for twice, as the panel repeats a question that got no answer
+METHODS = ("get_overview", "start_check", "get_news", "news_shown", "confirm_current", "set_ignored", "set_steam_id")
 
 
 class Plugin:
@@ -81,27 +83,19 @@ class Plugin:
             decky.logger.exception("%s failed", method)
             raise
 
-    async def get_overview(self) -> Dict[str, Any]:
-        # As a value, because Decky 4.0.0 loses the text of errors on their way to the panel
+    async def ask(self, token: str, method: str, *args: Any) -> Dict[str, Any]:
+        """The one way the panel talks to the service.
+
+        The token goes back with the answer, so that the panel notices an answer
+        that belongs to another call. Problems are values, because Decky 4.0.0
+        loses the text of errors on their way to the panel.
+        """
+        if method not in METHODS:
+            return {"token": token, "problem": f"Unknown method {method}"}
         try:
-            return await self._call("get_overview")
+            return {"token": token, "value": await self._call(method, *args)}
         except Exception as e:
-            return {"problem": f"{type(e).__name__}: {e}"}
-
-    async def start_check(self) -> None:
-        await self._call("start_check")
-
-    async def take_news(self) -> List[Dict[str, Any]]:
-        return await self._call("take_news")
-
-    async def confirm_current(self, key: str) -> None:
-        await self._call("confirm_current", key)
-
-    async def set_ignored(self, key: str, ignored: bool) -> None:
-        await self._call("set_ignored", key, ignored)
-
-    async def set_steam_id(self, key: str, appid: int) -> None:
-        await self._call("set_steam_id", key, appid)
+            return {"token": token, "problem": f"{type(e).__name__}: {e}"}
 
 
 def _end_of(text: str) -> str:

@@ -4,6 +4,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List
+from uuid import uuid4
 
 import decky
 
@@ -23,6 +24,7 @@ class Service:
         self._checking = False
         self._error = ""
         self._progress: Dict[str, Any] = {}
+        self._about_to = False
         self._tasks: set = set()
         self._loop_task = asyncio.create_task(self._loop())
 
@@ -119,6 +121,8 @@ class Service:
             decky.logger.exception("Can't read the Lutris library")
             await decky.emit("check_finished")
             return
+        finally:
+            self._about_to = False
         if await self._check(games, skip_recent):
             self._state["last_check"] = time.time()
             self._save()
@@ -126,12 +130,14 @@ class Service:
 
     async def start_check(self) -> None:
         """Check now, without making the panel wait for it."""
-        self._start(self.check_all())
+        if not self._checking and not self._about_to:
+            self._about_to = True  # until it has read the list of games
+            self._start(self.check_all())
 
     async def get_overview(self) -> Dict[str, Any]:
         games = await asyncio.to_thread(self._games)
         return {
-            "checking": self._checking, "error": self._error, "progress": self._progress,
+            "checking": self._checking or self._about_to, "error": self._error, "progress": self._progress,
             "last_check": self._state["last_check"],
             "games": [
                 {**{k: v for k, v in self._state["games"].get(g["key"], {}).items()
@@ -140,12 +146,15 @@ class Service:
             ],
         }
 
-    async def take_news(self) -> List[Dict[str, Any]]:
-        """What to notify the user about. Each item is handed out once."""
-        news, self._state["news"] = self._state["news"], []
-        if news:
-            self._save()
-        return news
+    async def get_news(self) -> List[Dict[str, Any]]:
+        """What to notify the user about. Kept until news_shown, in case the answer gets lost."""
+        for item in self._state["news"]:
+            item.setdefault("id", uuid4().hex)
+        return self._state["news"]
+
+    async def news_shown(self, ids: List[str]) -> None:
+        self._state["news"] = [n for n in self._state["news"] if n.get("id") not in ids]
+        self._save()
 
     async def confirm_current(self, key: str) -> None:
         """The user says that the newest build is the installed one."""

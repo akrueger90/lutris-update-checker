@@ -1,57 +1,12 @@
 import { ButtonItem, ConfirmModal, DropdownItem, PanelSection, PanelSectionRow, showModal, staticClasses } from "@decky/ui";
-import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
+import { addEventListener, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaBell } from "react-icons/fa";
+import {
+  confirmCurrent, getNews, getOverview, newsShown, setIgnored, setSteamId, startCheck, type Game, type Overview,
+} from "./backend";
 import { t } from "./i18n";
 import { PluginUpdate } from "./PluginUpdate";
-
-interface Result {
-  status: "update" | "maybe" | "current" | "unknown";
-  source: "steam" | "gog" | null;
-  installed: string | null;
-  files_date: number;
-  latest?: string | null;
-  latest_date?: number | null;
-  notes?: { title: string; date: number } | null;
-  steam_name?: string | null;
-  dlcs?: string[];
-  dlc_count?: number;
-}
-interface Game {
-  key: string;
-  name: string;
-  steam_id?: number | null;
-  candidates?: { id: number; name: string }[];
-  ignored?: boolean;
-  result?: Result;
-}
-interface Overview { problem?: string; checking: boolean; error: string; progress: { done?: number; total?: number; name?: string }; last_check: number; games: Game[] }
-interface News { key: string; name: string; kind: "update" | "dlc"; text: string }
-
-const getOverview = callable<[], Overview>("get_overview");
-const startCheck = callable<[], void>("start_check");
-const takeNews = callable<[], News[]>("take_news");
-const confirmCurrent = callable<[string], void>("confirm_current");
-const setIgnored = callable<[string, boolean], void>("set_ignored");
-const setSteamId = callable<[string, number], void>("set_steam_id");
-
-/** What the background service wrote down while it started, for when it doesn't answer. */
-async function startLog(): Promise<string> {
-  try {
-    const token = (window as unknown as { deckyAuthToken?: string }).deckyAuthToken ?? "";
-    const response = await fetch("http://127.0.0.1:1337/plugins/Lutris%20Update%20Checker/data/start.log", {
-      headers: { "X-Decky-Auth": token },
-      cache: "no-store",
-    });
-    if (!response.ok) return `[start.log: HTTP ${response.status}]`;
-    const log = (await response.text()).trim();
-    // Python lists where it was with the innermost place first, a normal error has it last
-    const stuck = log.search(/^(Timeout|Fatal Python error)/m);
-    return `[${stuck < 0 ? log.slice(-900) : `${log.slice(0, 60)}… ${log.slice(stuck, stuck + 800)}`}]`;
-  } catch (e) {
-    return `[start.log: ${e}]`;
-  }
-}
 
 const date = (seconds?: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : "?");
 
@@ -60,7 +15,9 @@ function toast(title: string, body: string) {
 }
 
 async function notify() {
-  const news = await takeNews();
+  const news = await getNews();
+  if (!news.length) return;
+  newsShown(news.map((n) => n.id)).catch((e) => console.error("Lutris Update Checker", e));
   // The first check may find a lot at once
   if (news.length > 4) {
     const names = [...new Set(news.map((n) => n.name))];
@@ -120,10 +77,8 @@ function Panel() {
   const [data, setData] = useState<Overview | null>(null);
   const [failed, setFailed] = useState("");
   const load = () => {
-    // A backend that has crashed never answers
-    const silence = new Promise<never>((_, reject) => setTimeout(async () => reject(`${await startLog()} ${t("Decky didn't start the plugin's background service, or it has crashed. Restart the device once.")}`), 15000));
-    Promise.race([getOverview(), silence]).then(
-      (d) => { setData(d.problem ? null : d); setFailed(d.problem ?? ""); },
+    getOverview().then(
+      (d) => { setData(d); setFailed(""); },
       (e) => { setData(null); setFailed(e instanceof Error ? e.message : String(e)); },
     );
   };
@@ -137,10 +92,17 @@ function Panel() {
     };
   }, []);
 
-  const check = async () => {
+  const check = () => {
     setData((d) => d && { ...d, checking: true, progress: {} });
-    await startCheck();
+    startCheck().then(load, (e) => setFailed(e instanceof Error ? e.message : String(e)));
   };
+  // The events may get lost as well
+  const checking = !!data?.checking;
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [checking]);
   const { done = 0, total, name } = data?.progress ?? {};
   let label = t("Check now");
   let hint = data?.last_check ? `${t("Last check")}: ${new Date(data.last_check * 1000).toLocaleString()}` : "";

@@ -214,7 +214,9 @@ def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
         await plugin.stop()
         again = update_service.Service()  # news survive a restart, and are handed out once
         await again.start()
-        assert len(await again.take_news()) == 1 and await again.take_news() == []
+        assert len(await again.get_news()) == 1
+        await again.news_shown([n["id"] for n in await again.get_news()])
+        assert await again.get_news() == []
         await again.confirm_current("native:1")
         assert (await again.get_overview())["games"][0]["result"]["status"] == "current"
         await again.stop()
@@ -284,12 +286,14 @@ def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
     asyncio.run(go())
 
 
-def ask(plugin_method="get_overview"):
+def ask(method="get_overview"):
     async def go():
         plugin = main.Plugin()
         await plugin._main()
         try:
-            return await getattr(plugin, plugin_method)()
+            answer = await plugin.ask("t1", method)
+            assert answer["token"] == "t1"
+            return answer
         finally:
             await plugin._unload()
     return asyncio.run(go())
@@ -304,7 +308,7 @@ def test_plugin_says_why_it_cant_start(monkeypatch):
 
 def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
-    assert ask()["games"] == []
+    assert ask()["value"]["games"] == [] and "Unknown" in ask("stop")["problem"]
     monkeypatch.setattr(main, "ANSWER_TIME", 0.1)
     monkeypatch.setattr(update_service.lutris, "installed_games", lambda _: update_service.time.sleep(0.5))
     assert "sleep" in ask()["problem"]
