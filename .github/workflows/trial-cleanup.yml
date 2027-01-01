@@ -1,0 +1,30 @@
+# Removes the trial version when a person closes or merges a pull request.
+# After a go-live, factory-release.yml does it, as a merge by a workflow starts no other one.
+# Not part of factory-check.yml: its skipped jobs would replace the results the go-live looks for.
+name: Remove trial version
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  remove:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          if gh release view "trial-$PR" > /dev/null 2>&1; then
+            gh release delete "trial-$PR" --yes --cleanup-tag
+          fi

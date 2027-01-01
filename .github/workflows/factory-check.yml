@@ -1,0 +1,67 @@
+# Tests every pull request and publishes it as a trial version, see factory/check.md.
+name: Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  PR: ${{ github.event.pull_request.number }}
+  SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  # go_live.py looks for the names of both jobs
+  test:
+    name: factory / test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"  # the one Decky brings
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: ./factory/test
+      - run: ./factory/package "0.0.0-trial.$PR.g${SHA::7}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plugin
+          path: Otterdated.zip
+
+  # Runs none of the pull request's code, because it may write to the repo
+  trial:
+    name: factory / trial
+    needs: test
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: plugin
+      - name: Publish the trial version
+        run: |
+          notes="Trial version of pull request #$PR, commit $SHA. Not a finished version."
+          if gh release view "trial-$PR" > /dev/null 2>&1; then
+            gh release upload "trial-$PR" Otterdated.zip --clobber
+            gh release edit "trial-$PR" --notes "$notes"
+          else
+            gh release create "trial-$PR" Otterdated.zip --prerelease \
+              --title "Trial of pull request #$PR" --notes "$notes"
+          fi

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Builds Otterdated.zip with the given version: factory/package 0.2.0
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+: "${1:?Name the version}"
+
+npx --yes pnpm@10 install --frozen-lockfile
+./deploy.sh
+(cd deploy/Otterdated && npm pkg set "version=$1")
+rm -f Otterdated.zip
+(cd deploy && zip -qr ../Otterdated.zip Otterdated)
