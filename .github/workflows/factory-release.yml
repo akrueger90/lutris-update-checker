@@ -1,0 +1,98 @@
+# Started after the owner said "happy". Merges the tried commit and publishes it as a new version.
+name: Go live
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request
+        required: true
+      sha:
+        description: Full commit the owner tried
+        required: true
+      kind:
+        description: What kind of change this is
+        type: choice
+        options: [fix, feature, breaking]
+        required: true
+      notes:
+        description: Changelog entry in plain language
+        required: true
+
+permissions: {}
+
+concurrency: factory-release
+
+env:
+  PR: ${{ inputs.pr }}
+  SHA: ${{ inputs.sha }}
+  KIND: ${{ inputs.kind }}
+  NOTES: ${{ inputs.notes }}
+
+jobs:
+  plan:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        run: python3 factory/go_live.py plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: ./factory/package "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plugin
+          path: Otterdated.zip
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: plugin
+      - run: python3 factory/go_live.py publish
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+      - name: Remove the trial version
+        run: |
+          if gh release view "trial-$PR" > /dev/null 2>&1; then
+            gh release delete "trial-$PR" --yes --cleanup-tag
+          fi
