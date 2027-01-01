@@ -14,13 +14,16 @@ export interface Result {
   dlc_count?: number;
   dlc_problem?: string;
 }
-/** What update_service.py says about a game whose files are missing. */
-export const NO_FILES = "The game's files can't be reached. Is the drive connected?";
+/** What game_records.py says instead of a text about a game whose files are missing. */
+export const NO_FILES = "no_files";
+/** How game_records.py sorts the games, in the order in which the panel shows them. */
+export const GROUPS = ["update", "maybe", "unassigned", "no_result", "no_files", "current", "ignored"] as const;
 
 export interface SteamGame { id: number; name: string }
 export interface Game {
   key: string;
   name: string;
+  group: (typeof GROUPS)[number];
   steam_id?: number | null;
   candidates?: SteamGame[];
   ignored?: boolean;

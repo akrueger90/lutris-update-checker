@@ -1,39 +1,40 @@
+"""Decides when to check which game, and answers the panel."""
 import asyncio
 import copy
-import json
 import os
-import time
 from pathlib import Path
-from typing import Any, Coroutine, Dict, List
-from uuid import uuid4
+from typing import Any, Callable, Coroutine, Dict, List, Optional
 
 import decky
 
 import checker
 import lutris_library
-from checker import Entry, News
+from checker import News
+from game_records import NO_FILES, GameRecords, within
 from lutris_library import Game
 from stores import RateLimited, Steam
 
 INTERVAL = 24 * 3600
-RECENT = 20 * 3600  # a check that was cut short goes on with the games it is still missing
 WAKE = 1800  # how often to look whether something is due. Short, because a sleeping Deck doesn't count the time.
 RETRIES = 3  # for single games that failed, until the next daily check
 GIVE_UP = 3  # so many failures in a row mean that the network or a store is down
 ALL, FAILED = "all", "failed"
 PAUSE = 2.0  # seconds between games, to go easy on the stores
-# The panel translates it and shows these games in a group, see backend.ts
-NO_FILES = "The game's files can't be reached. Is the drive connected?"
 
 
-def _within(seconds: float, stamp: float) -> bool:
-    return 0 <= time.time() - stamp < seconds  # a stamp from the future comes from a wrong clock
+def _installed_games() -> List[Game]:
+    return lutris_library.installed_games(Path(decky.DECKY_USER_HOME))
 
 
 class Service:
+    def __init__(self, steam: Optional[Steam] = None, games: Callable[[], List[Game]] = _installed_games,
+                 pause: float = PAUSE):
+        self._steam = steam or Steam()
+        self._games = games
+        self._pause = pause
+
     async def start(self) -> None:
-        self._file = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "games.json"
-        self._state: Dict[str, Any] = self._load()
+        self._records = GameRecords(Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "games.json")
         self._error = ""  # why the last check stopped early
         self._retries = 0
         self._progress: Dict[str, Any] = {}
@@ -44,37 +45,6 @@ class Service:
     async def stop(self) -> None:
         for task in (self._loop_task, *self._checks):
             task.cancel()
-
-    def _load(self) -> Dict[str, Any]:
-        try:
-            state = json.loads(self._file.read_text("utf-8"))
-            return {
-                "games": {k: dict(v) for k, v in state["games"].items()},
-                "last_check": float(state["last_check"]),
-                "news": [{"id": uuid4().hex, **n} for n in state["news"]],
-            }
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            decky.logger.exception("Can't read %s, starting afresh", self._file)
-            try:  # it has the user's choices in it
-                os.replace(self._file, self._file.with_suffix(".broken"))
-            except OSError:
-                pass
-        return {"games": {}, "last_check": 0, "news": []}
-
-    def _save(self) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._state), "utf-8")
-        os.replace(tmp, self._file)
-
-    @staticmethod
-    def _games() -> List[Game]:
-        return lutris_library.installed_games(Path(decky.DECKY_USER_HOME))
-
-    def _entry(self, key: str) -> Entry:
-        return self._state["games"].setdefault(key, {})
 
     # When to check
 
@@ -88,7 +58,7 @@ class Service:
             await asyncio.sleep(WAKE)
 
     async def _check_what_is_due(self) -> None:
-        if not _within(INTERVAL, self._state["last_check"]):
+        if not within(INTERVAL, self._records.last_check):
             await self._start(self.check_all(skip_recent=True), ALL)
         elif self._retries:
             self._retries -= 1
@@ -121,20 +91,19 @@ class Service:
             self._error = ""
             games = await asyncio.to_thread(self._games)
             if skip_recent:
-                games = [g for g in games if not self._is_recent(g)]
+                games = [g for g in games if not self._records.is_recent(g)]
             # So that a few games that always fail can't keep the others from being checked
-            games.sort(key=lambda g: "problem" in self._entry(g["key"]))
+            games.sort(key=lambda g: "problem" in self._records.get(g["key"]))
             self._error = await self._check(games)
             if not self._error:
-                self._state["last_check"] = time.time()
                 self._retries = RETRIES
-                self._save()
+                self._records.all_checked()
 
     async def _check_failed(self, only_reconnected: bool = False) -> None:
         async with self._one_at_a_time:
             failed = []
             for game in await asyncio.to_thread(self._games):
-                problem = self._entry(game["key"]).get("problem")
+                problem = self._records.get(game["key"]).get("problem")
                 if problem == NO_FILES and os.path.exists(game["exe"]) or \
                         problem and problem != NO_FILES and not only_reconnected:
                     failed.append(game)
@@ -144,16 +113,7 @@ class Service:
         async with self._one_at_a_time:
             games = await asyncio.to_thread(self._games)
             # A check that was running already may have included it
-            await self._check([g for g in games if g["key"] == key and not self._is_recent(g)])
-
-    def _is_recent(self, game: Game) -> bool:
-        entry = self._entry(game["key"])
-        return self._is_same(game, entry) and _within(RECENT, (entry.get("result") or {}).get("checked", 0))
-
-    @staticmethod
-    def _is_same(game: Game, entry: Entry) -> bool:
-        """Lutris gives the number of a removed game to a new one. A renamed game keeps its .exe."""
-        return entry.get("name") in (None, game["name"]) or entry.get("exe") == game["exe"]
+            await self._check([g for g in games if g["key"] == key and not self._records.is_recent(g)])
 
     async def _check(self, games: List[Game]) -> str:
         """Check games one after the other. Returns why, if the stores can't be asked at the moment."""
@@ -161,16 +121,13 @@ class Service:
         asked = failures = in_a_row = 0
         try:
             for i, game in enumerate(games):
-                entry = self._entry(game["key"])
-                if not self._is_same(game, entry):
-                    entry.clear()
-                entry.update(name=game["name"], exe=game["exe"])
-                if entry.get("ignored"):
+                self._records.recognise(game)
+                if self._records.get(game["key"]).get("ignored"):
                     continue
                 self._progress = {"done": i, "total": len(games), "name": game["name"]}
                 await decky.emit("overview_changed")
                 if asked:
-                    await asyncio.sleep(PAUSE)
+                    await asyncio.sleep(self._pause)
                 asked += 1
                 try:
                     await self._check_one(game)
@@ -180,8 +137,7 @@ class Service:
                     decky.logger.warning("Checking %s failed", game["name"], exc_info=True)
                     problem = str(e) or type(e).__name__
                     limited = isinstance(e, RateLimited)
-                self._entry(game["key"])["problem"] = problem
-                self._save()
+                self._records.failed(game["key"], problem)
                 failures += 1
                 in_a_row += 1
                 if limited or in_a_row == GIVE_UP:
@@ -189,27 +145,23 @@ class Service:
             return problem if failures == asked else ""
         finally:
             self._progress = {}
-            self._save()
+            self._records.save()
 
     async def _check_one(self, game: Game) -> None:
         while True:
-            before = copy.deepcopy(self._entry(game["key"]))
+            before = self._records.get(game["key"])
             if before.get("ignored"):
                 return
             entry = copy.deepcopy(before)
             entry.pop("problem", None)
             news: List[News] = []
             try:
-                news = await asyncio.to_thread(checker.check, game, entry, Steam())
+                news = await asyncio.to_thread(checker.check, game, entry, self._steam)
             except OSError:
                 # Keep the last answer
                 entry = {**before, "problem": NO_FILES}
-            if self._entry(game["key"]) == before:
-                break
-            # The user has decided something in the meantime, so the answer may be wrong now
-        self._state["games"][game["key"]] = entry
-        self._state["news"] += [{"id": uuid4().hex, **n} for n in news]
-        self._save()
+            if self._records.answer(game["key"], before, entry, news):
+                return
 
     # What the panel asks for
 
@@ -219,65 +171,42 @@ class Service:
             self._start(self.check_all(), ALL)
 
     async def get_overview(self) -> Dict[str, Any]:
-        shown = ("steam_id", "candidates", "ignored", "problem", "exe", "result")
         games = await asyncio.to_thread(self._games)
         return {
             "checking": bool(self._checks), "error": self._error, "progress": self._progress,
-            "last_check": self._state["last_check"],
-            "games": [
-                {**{k: v for k, v in self._state["games"].get(g["key"], {}).items() if k in shown},
-                 "key": g["key"], "name": g["name"]}
-                for g in games
-            ],
+            "last_check": self._records.last_check,
+            "games": [{**self._records.shown(g["key"]), "key": g["key"], "name": g["name"]} for g in games],
         }
 
     async def get_news(self) -> List[News]:
         """What to notify the user about. Kept until news_shown, in case the answer gets lost."""
-        return self._state["news"]
+        return self._records.news
 
     async def news_shown(self, ids: List[str]) -> None:
-        self._state["news"] = [n for n in self._state["news"] if n["id"] not in ids]
-        self._save()
-
-    def _drop_news(self, key: str) -> None:
-        self._state["news"] = [n for n in self._state["news"] if n["key"] != key]
+        self._records.news_shown(ids)
 
     async def confirm_current(self, key: str, build: str) -> None:
         """The user says that this build is the installed one."""
-        entry = self._entry(key)
-        entry["confirmed"] = build
-        result = entry.get("result")
-        if result and result.get("build") == build:
-            result["status"] = "current"
-        self._save()
+        self._records.confirm(key, build)
 
     async def set_ignored(self, key: str, ignored: bool) -> None:
-        entry = self._entry(key)
-        entry["ignored"] = ignored
-        if ignored:
-            self._drop_news(key)
-        elif not _within(RECENT, (entry.get("result") or {}).get("checked", 0)):
+        if self._records.ignore(key, ignored):
             self._start_game(key)
-        self._save()
 
     async def search_steam(self, text: str) -> List[Dict[str, Any]]:
         """Games on Steam with this title, or with this number."""
         text = text.strip()
-        found = await asyncio.to_thread(Steam().search, text) if text else []
+        found = await asyncio.to_thread(self._steam.search, text) if text else []
         if text.isdecimal():
-            details = await asyncio.to_thread(Steam().details, int(text))
+            details = await asyncio.to_thread(self._steam.details, int(text))
             if details:
                 found.insert(0, {"id": int(text), "name": details["name"]})
         return found
 
     async def set_steam_id(self, key: str, appid: int) -> None:
         """The user has chosen which game on Steam this is."""
-        entry = self._entry(key)
+        entry = self._records.get(key)
         if entry.get("steam_id") == appid and ("result" in entry or key in self._checks.values()):
             return
-        for old in ("confirmed", "seen", "known_dlcs", "told_build", "problem", "result"):
-            entry.pop(old, None)
-        entry["steam_id"] = int(appid)
-        self._drop_news(key)
-        self._save()
+        self._records.choose(key, appid)
         self._start_game(key)

@@ -2,11 +2,13 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 import struct
 import subprocess
 import sys
 import threading
+import time
 import types
 import urllib.parse
 from pathlib import Path
@@ -26,6 +28,7 @@ sys.modules["decky"] = decky
 
 import checker  # noqa: E402
 import game_files  # noqa: E402
+import game_records  # noqa: E402
 import lutris_library  # noqa: E402
 import main  # noqa: E402
 import pe_version  # noqa: E402
@@ -166,17 +169,18 @@ def test_steam_appid_file_wins_over_search(add):
     assert game_files.inspect(game["exe"])["steam_id"] == 1234
 
 
-def test_missing_drive_keeps_last_answer(add, serve):
+def test_missing_drive_keeps_last_answer(add, serve, save):
     game, entry = add(), {"result": {"status": "update"}}
     os.unlink(game["exe"])
     with pytest.raises(OSError):
         check(game, entry, Web())
 
+    save({"native:1": entry})
+
     async def go(service):
-        service._state["games"]["native:1"] = entry
         await service.check_all()
         shown = (await service.get_overview())["games"][0]
-        assert shown["result"] == {"status": "update"} and shown["problem"] == update_service.NO_FILES
+        assert shown["result"] == {"status": "update"} and shown["problem"] == game_records.NO_FILES and shown["group"] == "no_files"
         add()
         await service._check_what_is_due()  # the drive is back
         shown = (await service.get_overview())["games"][0]
@@ -196,7 +200,7 @@ def test_titles():
     assert stores.normal("Quest") != stores.normal("Quest Deluxe Edition")
 
 
-def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
+def test_plugin_from_lutris_to_news(add, tmp_path):
     game = add()
     data = tmp_path / ".local" / "share" / "lutris"
     (data / "games").mkdir(parents=True)
@@ -205,17 +209,16 @@ def test_plugin_from_lutris_to_news(add, tmp_path, monkeypatch):
         con.execute("INSERT INTO games VALUES (1,'Quest','quest','wine','',1,'quest-1'),(2,'Native','native','linux','',1,'native-1')")
     (data / "games" / "quest-1.yml").write_text(f"game:\n  exe: {game['exe']}\n")
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "settings")
-    web = Web()
-    monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
+    steam = stores.Steam(Web())
 
     async def go():
-        plugin = update_service.Service()
+        plugin = update_service.Service(steam)
         await plugin.start()
         await plugin.check_all()
         overview = await plugin.get_overview()
         assert [g["name"] for g in overview["games"]] == ["Quest"] and overview["last_check"]
         await plugin.stop()
-        again = update_service.Service()  # news survive a restart, and are handed out once
+        again = update_service.Service(steam)  # news survive a restart, and are handed out once
         await again.start()
         assert len(await again.get_news()) == 1
         await again.news_shown([n["id"] for n in await again.get_news()])
@@ -277,16 +280,13 @@ def test_too_many_questions_are_noticed():
 
 
 @pytest.fixture
-def serve(tmp_path, monkeypatch):
+def serve(tmp_path):
     """Runs a coroutine function with a service that has these games and stores."""
     def run(games, web, work):
         decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
-        monkeypatch.setattr(update_service, "Steam", lambda: stores.Steam(web))
-        monkeypatch.setattr(update_service, "PAUSE", 0)
-        monkeypatch.setattr(update_service.Service, "_games", staticmethod(lambda: list(games)))
 
         async def go():
-            service = update_service.Service()
+            service = update_service.Service(stores.Steam(web), lambda: list(games), pause=0)
             await service.start()
             try:
                 await work(service)
@@ -294,6 +294,15 @@ def serve(tmp_path, monkeypatch):
                 await service.stop()
         asyncio.run(go())
     return run
+
+
+@pytest.fixture
+def save(tmp_path):
+    """Writes the file that the service of serve starts with."""
+    def write(games, **other):
+        (tmp_path / "s").mkdir()
+        (tmp_path / "s" / "games.json").write_text(json.dumps({"games": games, "last_check": 0, "news": [], **other}))
+    return write
 
 
 async def finished(service):
@@ -319,7 +328,7 @@ def test_users_choice_during_a_check_wins(add, serve):
         assert await service.get_news() == []
 
         started.clear(), go_on.clear()
-        service._entry("native:1")["steam_id"] = 8
+        service._records.choose("native:1", 8)
         await service.start_check()
         await asyncio.to_thread(started.wait, 5)
         await service.set_steam_id("native:1", 7)
@@ -342,7 +351,7 @@ def test_one_failing_game_doesnt_stop_the_others(serve, monkeypatch):
         asked.append(game["name"])
         if game["name"] in broken:
             raise broken[game["name"]]
-        entry["result"] = {"checked": update_service.time.time()}
+        entry["result"] = {"checked": time.time()}
         return []
     monkeypatch.setattr(update_service.checker, "check", fake)
 
@@ -403,19 +412,54 @@ def test_damaged_state_is_kept_aside(tmp_path, serve):
     assert (tmp_path / "s" / "games.broken").read_text() == '{"games": '
 
 
-def test_panel_knows_the_text_about_missing_files():
-    assert f'"{update_service.NO_FILES}"' in (ROOT / "src" / "backend.ts").read_text("utf-8")
+def test_panel_knows_the_groups_and_the_missing_files():
+    panel = (ROOT / "src" / "backend.ts").read_text("utf-8")
+    groups = set(re.findall(r'"(\w+)"', re.search(r"GROUPS = \[(.*?)\]", panel)[1]))
+    steam = {"source": "steam"}
+    entries = [{}, {"ignored": True}, {"problem": game_records.NO_FILES}, {"result": {"source": None, "status": "unknown"}},
+               *({"result": {**steam, "status": status}} for status in ("update", "maybe", "current"))]
+    assert {game_records.group_of(e) for e in entries} == groups
+    assert f'NO_FILES = "{game_records.NO_FILES}"' in panel
 
 
-def test_state_of_older_versions_can_be_read(tmp_path, serve):
-    (tmp_path / "s").mkdir()
-    (tmp_path / "s" / "games.json").write_text(json.dumps({
-        "games": {"native:1": {"name": "Quest", "steam_id": 7}}, "last_check": 0,
-        "news": [{"key": "native:1", "name": "Quest", "kind": "update", "text": ""}]}))
+@pytest.mark.parametrize("entry, group", [
+    ({"ignored": True, "problem": game_records.NO_FILES}, "ignored"),
+    ({"problem": game_records.NO_FILES, "result": {"source": "steam", "status": "update"}}, "no_files"),
+    ({"problem": "HTTP 500", "result": {"source": "steam", "status": "update"}}, "update"),
+    ({"problem": "HTTP 500"}, "no_result"),
+    ({"result": {"source": "steam", "status": "unknown"}}, "no_result"),
+])
+def test_group_of_a_game_that_fits_several(entry, group):
+    assert game_records.group_of(entry) == group
+
+
+def test_state_of_older_versions_can_be_read(save, serve):
+    save({"native:1": {"name": "Quest", "steam_id": 7, "problem": "The game's files can't be reached. Is the drive connected?"}},
+         news=[{"key": "native:1", "name": "Quest", "kind": "update", "text": ""}])
 
     async def go(service):
         assert (await service.get_news())[0]["id"]
-    serve([], Web(), go)
+        assert (await service.get_overview())["games"][0]["group"] == "no_files"
+    serve([{"key": "native:1", "name": "Quest", "exe": "", "prefix": ""}], Web(), go)
+
+
+def test_choosing_another_game_forgets_what_belonged_to_the_old_one(tmp_path):
+    records = game_records.GameRecords(tmp_path / "games.json")
+    before = records.get("1")
+    after = {"steam_id": 7, "candidates": [{"id": 8}], "confirmed": "100", "seen": {}, "known_dlcs": ["1"], "told_build": "100",
+             "problem": "?", "result": {"source": "steam"}}
+    assert records.answer("1", before, after, [{"key": "1"}, {"key": "2"}])
+    records.choose("1", 8)
+    again = game_records.GameRecords(tmp_path / "games.json")
+    assert again.get("1") == {"steam_id": 8, "candidates": [{"id": 8}]} and [n["key"] for n in again.news] == ["2"]
+
+
+def test_answer_from_before_a_decision_is_refused(tmp_path):
+    records = game_records.GameRecords(tmp_path / "games.json")
+    before = records.get("1")
+    records.confirm("1", "100")
+    assert not records.answer("1", before, {"steam_id": 7}, [{"key": "1"}])
+    assert records.get("1") == {"confirmed": "100"} and records.news == []
 
 
 def test_broken_second_lutris_install_doesnt_hide_the_games(tmp_path):
@@ -442,14 +486,12 @@ def test_interrupted_check_goes_on_where_it_stopped(tmp_path, monkeypatch):
         if game["name"] in limited:
             raise stores.RateLimited("HTTP 429")
         asked.append(game["name"])
-        entry["result"] = {"checked": update_service.time.time()}
+        entry["result"] = {"checked": time.time()}
         return []
     monkeypatch.setattr(update_service.checker, "check", fake)
-    monkeypatch.setattr(update_service, "PAUSE", 0)
-    monkeypatch.setattr(update_service.Service, "_games", staticmethod(lambda: games))
 
     async def go():
-        plugin = update_service.Service()
+        plugin = update_service.Service(games=lambda: list(games), pause=0)
         await plugin.start()
         await plugin.check_all(skip_recent=True)
         first = await plugin.get_overview()
@@ -499,7 +541,7 @@ def test_plugin_says_where_it_hangs(tmp_path, monkeypatch):
     decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR = str(tmp_path), str(tmp_path / "s")
     assert ask()["value"]["games"] == [] and "Unknown" in ask("stop")["problem"]
     monkeypatch.setattr(main, "ANSWER_TIME", 0.1)
-    monkeypatch.setattr(update_service.lutris_library, "installed_games", lambda _: update_service.time.sleep(0.5))
+    monkeypatch.setattr(update_service.lutris_library, "installed_games", lambda _: time.sleep(0.5))
     assert "sleep" in ask()["problem"]
 
 
